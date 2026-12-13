@@ -35,4 +35,15 @@ public enum CropMath {
         return CropRect(x: min(max(c.x + c.width / 2 - w / 2, 0), 1 - w),
                         y: min(max(c.y + c.height / 2 - h / 2, 0), 1 - h), width: w, height: h)
     }
+
+    /// Moves one corner, leaving it in place if the four would fold over.
+    public static func drag(_ c: CornerCrop, corner: Int, dx: Double, dy: Double) -> CornerCrop {
+        var out = c
+        let p = c.points[corner]
+        for k in [1.0, 0.75, 0.5, 0.25, 0.1] {
+            out.points[corner] = CurvePoint(min(max(p.x + dx * k, 0), 1), min(max(p.y + dy * k, 0), 1))
+            if out.isValid { return out }
+        }
+        return c
+    }
 }

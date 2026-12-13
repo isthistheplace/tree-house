@@ -17,17 +17,23 @@ struct InspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HistogramView(histogram: model.rendered?.histogram ?? Histogram())
-                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 10)
+                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
             Theme.line.frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    lightPanel; balancePanel; colorPanel; curvePanel; effectsPanel; cropPanel; mixerPanel; detailPanel
+                    switch model.tool {
+                    case .crop: CropPanel()
+                    case .mask: MaskPanel()
+                    case .blur: BlurPanel()
+                    case .none, .whiteBalance: lightPanel; balancePanel; colorPanel; WheelsPanel(); curvePanel; effectsPanel; mixerPanel; detailPanel
+                    }
                 }
-                .padding(.vertical, 6)
+                .padding(.bottom, 12)
             }
+            .id(model.tool == .whiteBalance ? .none : model.tool) // each tool starts at the top
             Theme.line.frame(height: 1)
             Button("Reset all edits") { model.resetAll() }.buttonStyle(QuietButton())
-                .disabled(model.settings == EditSettings()).padding(9)
+                .disabled(model.settings == EditSettings()).frame(height: 40)
         }
         .disabled(model.source == nil)
         .opacity(model.source == nil ? 0.45 : 1)
@@ -38,54 +44,6 @@ struct InspectorView: View {
     }
     private func changed(_ group: SettingsGroup) -> Bool {
         model.settings != model.settings.applying(EditSettings(), groups: [group], for: nil)
-    }
-
-    private var cropPanel: some View {
-        Panel("Crop", changed: changed(.geometry), onReset: { reset(.geometry); model.cropAspect = nil }) {
-            HStack(spacing: 4) {
-                Button(model.tool == .crop ? "Done" : "Crop") { model.tool = model.tool == .crop ? .none : .crop }
-                    .buttonStyle(QuietButton(selected: model.tool == .crop, outlined: true)).help("Crop (⌘K)")
-                Spacer()
-                iconButton("rotate.left", "Rotate left (⌘[)") { model.rotate(clockwise: false) }
-                iconButton("rotate.right", "Rotate right (⌘])") { model.rotate(clockwise: true) }
-                iconButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip left to right") { model.settings.flip() }
-            }
-            if model.tool == .crop { aspectPicker }
-            AdjustSlider(name: "Straighten", value: $model.settings.straighten, range: -45...45, decimals: 1)
-        }
-    }
-
-    private func iconButton(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).font(.system(size: 13)) }.buttonStyle(QuietButton()).help(help).accessibilityLabel(help)
-    }
-
-    private var aspectPicker: some View {
-        HStack {
-            DropDown(title: aspectName) {
-                Button("Free") { model.cropAspect = nil }
-                Button("Original") { setAspect(model.outputSize.width / model.outputSize.height) }
-                Divider()
-                ForEach(Self.aspects, id: \.0) { a in
-                    Button(a.0) { setAspect(model.outputSize.width >= model.outputSize.height ? a.1 : 1 / a.1) }
-                }
-            }
-            iconButton("rectangle.portrait.rotate", "Swap landscape and portrait") { if let a = model.cropAspect { setAspect(1 / a) } }
-                .disabled(model.cropAspect == nil)
-        }
-    }
-
-    private static let aspects: [(String, Double)] = [("1 : 1", 1), ("5 : 4", 1.25), ("4 : 3", 4.0 / 3), ("3 : 2", 1.5), ("16 : 9", 16.0 / 9)]
-
-    private var aspectName: String {
-        guard let a = model.cropAspect else { return "Free" }
-        if let m = Self.aspects.first(where: { abs($0.1 - a) < 0.005 || abs(1 / $0.1 - a) < 0.005 }) { return m.0 }
-        return "Original"
-    }
-
-    private func setAspect(_ a: Double) {
-        model.cropAspect = a
-        let size = model.outputSize
-        model.settings.crop = CropMath.fit(model.settings.crop, ratio: a * size.height / size.width)
     }
 
     private var balancePanel: some View {
@@ -100,7 +58,7 @@ struct InspectorView: View {
         }
         return Panel("White balance", changed: changed(.whiteBalance), onReset: { reset(.whiteBalance) }) {
             HStack {
-                Text(model.settings.whiteBalance == nil ? "As shot" : "Custom").font(Theme.font(13)).foregroundStyle(Theme.muted)
+                Text(model.settings.whiteBalance == nil ? "As shot" : "Custom").font(Theme.font(12)).foregroundStyle(Theme.muted)
                 Spacer()
                 Button { model.tool = model.tool == .whiteBalance ? .none : .whiteBalance } label: {
                     HStack(spacing: 6) { Image(systemName: "eyedropper").font(.system(size: 11)); Text("Pick neutral") }
@@ -109,9 +67,9 @@ struct InspectorView: View {
                 .help("Click something in the photo that should be grey")
             }
             AdjustSlider(name: "Temperature", value: binding(\.temperature, shot.temperature), range: 2000...12000,
-                         neutral: shot.temperature, track: [Color(red: 0.4, green: 0.6, blue: 0.9), Color(white: 0.85), Color(red: 0.95, green: 0.65, blue: 0.3)])
+                         neutral: shot.temperature, track: Tracks.temperature)
             AdjustSlider(name: "Tint", value: binding(\.tint, shot.tint), range: -150...150,
-                         neutral: shot.tint, track: [Color(red: 0.4, green: 0.75, blue: 0.45), Color(white: 0.85), Color(red: 0.85, green: 0.45, blue: 0.7)])
+                         neutral: shot.tint, track: Tracks.tint)
         }
     }
 

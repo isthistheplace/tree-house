@@ -10,6 +10,8 @@ struct AdjustSlider: View {
     var neutral = 0.0
     var decimals = 0
     var track: [Color]?
+    /// Tells apart controls with the same name in the app's own checks.
+    var id: String?
     @State private var typing = false
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -23,11 +25,11 @@ struct AdjustSlider: View {
                 Spacer()
                 number
             }
-            .font(Theme.font(13))
+            .font(Theme.font(12))
             TrackSlider(value: Binding(get: { value }, set: { value = rounded($0) }), range: range, neutral: neutral, track: track, reset: reset)
                 .frame(height: 16)
                 .accessibilityRepresentation { Slider(value: $value, in: range) { Text(name) } }
-                .uiCheck(name)
+                .uiCheck(id ?? name)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: reset)
@@ -73,7 +75,7 @@ struct AdjustSlider: View {
 }
 
 /// A thin line with a round knob, filled from the neutral value.
-private struct TrackSlider: View {
+struct TrackSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let neutral: Double
@@ -90,10 +92,10 @@ private struct TrackSlider: View {
                 if let track {
                     LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing).frame(height: 3).clipShape(Capsule())
                 } else {
-                    Capsule().fill(Theme.line).frame(height: 3)
+                    Capsule().fill(Theme.track).frame(height: 3)
                     Capsule().fill(Theme.accent).frame(width: abs(x - zero), height: 3).offset(x: min(x, zero))
                 }
-                Circle().fill(.white).overlay { Circle().strokeBorder(Theme.accent, lineWidth: 1.5) }
+                Circle().fill(Theme.knob).overlay { Circle().strokeBorder(Theme.accent, lineWidth: 1.5) }
                     .frame(width: knob, height: knob).offset(x: x - knob / 2)
             }
             .frame(maxHeight: .infinity)
@@ -131,11 +133,11 @@ struct Panel<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Button { open.toggle() } label: {
                     HStack(spacing: 7) {
-                        Text(title).font(Theme.font(16, .medium))
+                        Text(title).font(Theme.font(13, .semibold))
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.muted)
                         Spacer()
@@ -144,34 +146,37 @@ struct Panel<Content: View>: View {
                 }
                 .buttonStyle(.plain).uiCheck("panel " + title)
                 if changed {
-                    Button("Reset", action: onReset).buttonStyle(.plain).font(Theme.font(12)).foregroundStyle(Theme.accent)
+                    Button("Reset", action: onReset).buttonStyle(.plain).font(Theme.font(11.5)).foregroundStyle(Theme.accent)
                 }
             }
             if open { content }
         }
-        .padding(.horizontal, 20).padding(.vertical, 13)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 1).padding(.horizontal, 18) }
     }
 }
 
 struct HistogramView: View {
     let histogram: Histogram
     @AppStorage("histogramShowsColor") private var showsColor = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 6) {
             Canvas { ctx, size in
                 if showsColor {
-                    ctx.blendMode = .multiply
-                    for (bins, color) in [(histogram.red, Color(red: 0.98, green: 0.62, blue: 0.58)),
-                                          (histogram.green, Color(red: 0.62, green: 0.86, blue: 0.64)),
-                                          (histogram.blue, Color(red: 0.6, green: 0.73, blue: 0.98))] {
+                    let dark = scheme == .dark
+                    ctx.blendMode = dark ? .screen : .multiply
+                    for (bins, color) in [(histogram.red, dark ? Color(red: 0.62, green: 0.2, blue: 0.18) : Color(red: 0.98, green: 0.62, blue: 0.58)),
+                                          (histogram.green, dark ? Color(red: 0.16, green: 0.5, blue: 0.24) : Color(red: 0.62, green: 0.86, blue: 0.64)),
+                                          (histogram.blue, dark ? Color(red: 0.16, green: 0.32, blue: 0.66) : Color(red: 0.6, green: 0.73, blue: 0.98))] {
                         ctx.fill(shape(bins, size), with: .color(color))
                     }
                 } else {
                     ctx.fill(shape(histogram.brightness, size), with: .color(Theme.accent.opacity(0.75)))
                 }
             }
-            .frame(height: 84)
+            .frame(height: 76)
             .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
             .accessibilityLabel(showsColor ? "Color histogram" : "Brightness histogram")
             HStack {
@@ -213,7 +218,7 @@ struct CurveEditor: View {
         }
         var color: Color {
             switch self { case .rgb: return Theme.ink; case .red: return Color(red: 0.8, green: 0.25, blue: 0.22)
-            case .green: return Color(red: 0.2, green: 0.6, blue: 0.3); case .blue: return Color(red: 0.2, green: 0.4, blue: 0.85) }
+            case .green: return Color(red: 0.2, green: 0.6, blue: 0.3); case .blue: return Color(red: 0.28, green: 0.48, blue: 0.92) }
         }
     }
 

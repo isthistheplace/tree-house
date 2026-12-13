@@ -209,6 +209,45 @@ for (style, color) in [(FrameOptions.Style.border, FrameOptions.Paper.white), (.
     check(ink == (style == .polaroid), "caption appears only on the polaroid")
 }
 
+print("Text on exports")
+let info = ShotDetails([kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Panasonic", kCGImagePropertyTIFFModel: "DC-S5M2"] as [CFString: Any],
+                        kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 1.8, kCGImagePropertyExifExposureTime: 0.004, kCGImagePropertyExifFocalLength: 50.0,
+                                                         kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifLensModel: "LUMIX S 50/F1.8"] as [CFString: Any]])
+var every = FrameOptions.Details(); every.camera = true; every.lens = true
+check(info.lines(every) == ["Panasonic DC-S5M2  ·  LUMIX S 50/F1.8", "50 mm  ·  f/1.8  ·  1/250 s  ·  ISO 400"], "camera settings read well", "\(info.lines(every))")
+check(ShotDetails([:]).isEmpty && ShotDetails([:]).lines(every).isEmpty, "files without camera settings are fine")
+func written(_ f: FrameOptions, _ shot: ShotDetails = info) -> Pixels {
+    let base = renderer.decoded(flat, scale: 1, settings: EditSettings())!, out = Pipeline.dithered(f.apply(to: base, shot: shot), bits: 8)
+    return asPixels(renderer.context.createCGImage(out, from: out.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!)
+}
+/// How many pixels in a part of the picture differ clearly from `level`.
+func marks(_ p: Pixels, _ xs: Range<Int>, _ ys: Range<Int>, _ level: Double) -> Int { ys.reduce(0) { n, y in n + xs.reduce(0) { $0 + (abs(p.at($1, y).1 - level) > 0.12 ? 1 : 0) } } }
+var words = FrameOptions(); words.watermark.isOn = true; words.watermark.text = "Sample"; words.watermark.size = 8
+for place in FrameOptions.Place.allCases {
+    words.watermark.place = place
+    let p = written(words), rows = [(0..<133), (133..<267), (267..<400)], cols = [(0..<200), (200..<400), (400..<600)]
+    let want: (Int, Int) = [.topLeft: (0, 0), .topRight: (0, 2), .center: (1, 1), .bottomLeft: (2, 0), .bottom: (2, 1), .bottomRight: (2, 2)][place]!
+    let counts = rows.map { r in cols.map { marks(p, $0, r, 0.5) } }, total = counts.flatMap { $0 }.reduce(0, +)
+    check(p.w == 600 && p.h == 400 && counts[want.0][want.1] > 50 && counts[want.0][want.1] == total, "watermark at \(place.rawValue.lowercased())", "\(counts)")
+}
+words.watermark.opacity = 20; let faint = written(words); words.watermark.opacity = 100; let strong = written(words)
+check((0..<faint.d.count).lazy.map { abs(faint.d[$0] - strong.d[$0]) }.max()! > 0.2, "watermark opacity changes it")
+words.darkText = true; check(marks(written(words), 400..<600, 267..<400, 0.5) > 50, "watermark can be black")
+var facts = FrameOptions(); facts.details.isOn = true; facts.details.camera = true
+check(marks(written(facts), 0..<400, 267..<400, 0.5) > 50 && marks(written(facts, ShotDetails()), 0..<600, 0..<400, 0.5) == 0, "camera settings without a frame go on the photo")
+for style in [FrameOptions.Style.border, .polaroid] { for caption in ["", "By the lake"] {
+    facts.style = style; facts.width = 2; facts.caption = caption
+    let p = written(facts), side = 8, photoEnd = side + 400
+    // Nothing may touch the photo or run off the paper.
+    let below = marks(p, 0..<p.w, (photoEnd + 1)..<p.h, 1), edge = marks(p, 0..<p.w, (p.h - 2)..<p.h, 1) + marks(p, 0..<p.w, (photoEnd + 1)..<(photoEnd + 3), 1)
+    check(below > 100 && edge == 0 && marks(p, (side + 2)..<(p.w - side - 2), (side + 2)..<(photoEnd - 2), 0.5) == 0, "\(style.rawValue) frame\(caption.isEmpty ? "" : " with a caption") holds the camera settings", "\(below) \(edge) \(p.w)x\(p.h)")
+} }
+facts.face.family = "Didot"; facts.face.bold = true
+check(facts.face.font(20).familyName == "Didot" && FrameOptions.Face().font(20).familyName != "Didot", "the chosen font is used")
+let sameFacts = try JSONDecoder().decode(FrameOptions.self, from: JSONEncoder().encode(facts))
+let oldFrame = try JSONDecoder().decode(FrameOptions.self, from: Data(#"{"style":"Border","paper":"Cream","width":9,"caption":""}"#.utf8))
+check(oldFrame.paper == .cream && oldFrame.width == 9 && !oldFrame.watermark.isOn && sameFacts == facts, "export choices reload, also from older versions")
+
 print("Smooth color")
 /// A dark, slightly colored gradient saved with 16 bits, like the shadows of a RAW file.
 func gradient16(_ name: String, _ w: Int, _ h: Int, _ lo: Double, _ hi: Double) throws -> URL {
@@ -278,8 +317,142 @@ check(zip(rv, rv.dropFirst()).allSatisfy { $1 > $0 + 0.002 }, "full saturation k
 let hist = renderer.view(flat, settings: EditSettings(), zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1))!.histogram
 check((126...129).contains(hist.brightness.firstIndex(of: 1) ?? 0), "brightness histogram peaks at mid grey")
 
+
+print("Color wheels")
+let blueShadows = pixels(ramp, edit { $0.grade.shadows = ColorWheel(hue: 240, amount: 60) })
+check(blueShadows.at(50, 8).2 > blueShadows.at(50, 8).0 + 0.05 && spread(blueShadows.at(235, 8)) < 0.005, "shadow color stays in the shadows", "\(blueShadows.at(50, 8)) \(blueShadows.at(235, 8))")
+let warmTops = pixels(ramp, edit { $0.grade.highlights = ColorWheel(hue: 40, amount: 60) })
+check(warmTops.at(215, 8).0 > warmTops.at(215, 8).2 + 0.05 && spread(warmTops.at(20, 8)) < 0.005, "highlight color stays in the highlights", "\(warmTops.at(215, 8)) \(warmTops.at(20, 8))")
+let greenMids = pixels(ramp, edit { $0.grade.midtones = ColorWheel(hue: 120, amount: 60) })
+check(greenMids.at(115, 8).1 > greenMids.at(115, 8).0 + 0.05 && spread(greenMids.at(4, 8)) < 0.01 && spread(greenMids.at(253, 8)) < 0.01, "midtone color stays in the middle", "\(greenMids.at(115, 8))")
+var wheelsSmooth = true
+for key in [\ColorGrade.shadows, \.midtones, \.highlights] { for lum in [-100.0, 100] { for blend in [0.0, 50, 100] { for bal in [-100.0, 0, 100] {
+    let p = pixels(ramp, edit { $0.grade[keyPath: key].luminance = lum; $0.grade.blending = blend; $0.grade.balance = bal })
+    let v = (0..<256).map { p.at($0, 8).1 }
+    if !zip(v, v.dropFirst()).allSatisfy({ $1 >= $0 - 0.003 }) { wheelsSmooth = false; print("       reversed: \(key) \(lum) \(blend) \(bal)") }
+} } } }
+check(wheelsSmooth, "wheel brightness never reverses tones")
+let graded = edit { $0.grade.shadows = ColorWheel(hue: 220, amount: 50, luminance: 20); $0.grade.midtones = ColorWheel(hue: 30, amount: 20) }
+
+print("Distortion")
+var bends: [(String, EditSettings)] = []
+for (name, key) in [("vertical", \Distortion.vertical), ("horizontal", \.horizontal), ("stretch", \.stretch), ("bulge", \.bulge), ("swirl", \.swirl)] {
+    for v in [-100.0, 100] { bends.append(("\(name) \(Int(v))", edit { $0.distortion[keyPath: key] = v })) }
+}
+bends.append(("everything", edit { $0.distortion.vertical = 40; $0.distortion.horizontal = -30; $0.distortion.stretch = 20; $0.distortion.bulge = 50; $0.distortion.swirl = -40; $0.straighten = 12; $0.quarterTurns = 1; $0.flipped = true; $0.crop = CropRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6) }))
+bends.append(("four corners", edit { $0.corners = CornerCrop(); $0.corners!.topLeft = CurvePoint(0.2, 0.1); $0.corners!.bottomRight = CurvePoint(0.9, 0.8); $0.quarterTurns = 3 }))
+// Three dots of different colors: the drawn picture and the handles' math must agree on where they land.
+let spots: [(CGPoint, Int)] = [(CGPoint(x: 0.42, y: 0.4), 0), (CGPoint(x: 0.6, y: 0.45), 1), (CGPoint(x: 0.5, y: 0.62), 2)]
+let dots = try PhotoSource(url: makePhoto("dots.png", 600, 400) { x, y in
+    let px = CGFloat(x) + 0.5, py = CGFloat(y) + 0.5
+    for (p, c) in spots {
+        let dx: CGFloat = px - p.x * 600, dy: CGFloat = py - p.y * 400
+        if dx * dx + dy * dy < 64 { return (c == 0 ? 1 : 0, c == 1 ? 1 : 0, c == 2 ? 1 : 0) }
+    }
+    return (0.3, 0.3, 0.3) })
+for (name, s) in bends {
+    let p = pixels(dots, s), map = GeometryMap(full: dots.fullSize, settings: s)
+    var worst = 0.0, round = 0.0, corner = 1.0
+    for (spot, c) in spots {
+        var sx = 0.0, sy = 0.0, n = 0.0
+        for y in 0..<p.h { for x in 0..<p.w {
+            let v = p.at(x, y), k = [v.0, v.1, v.2][c], o = ([v.0, v.1, v.2].reduce(0, +) - k) / 2
+            if k > 0.75 && o < 0.35 { sx += Double(x) + 0.5; sy += Double(y) + 0.5; n += 1 }
+        } }
+        let want = map.output(from: spot), back = map.photo(from: want)
+        worst = max(worst, n == 0 ? 999 : hypot(sx / n - want.x * Double(p.w), sy / n - want.y * Double(p.h)))
+        round = max(round, hypot(back.x - spot.x, back.y - spot.y))
+    }
+    for t in stride(from: 0.0, through: 1, by: 0.1) { for q in [CGPoint(x: t, y: 0), CGPoint(x: t, y: 1), CGPoint(x: 0, y: t), CGPoint(x: 1, y: t)] {
+        let o = map.photo(from: q); corner = min(corner, min(min(o.x, 1 - o.x), min(o.y, 1 - o.y)))
+    } }
+    let size = Pipeline.outputSize(dots.fullSize, settings: s)
+    check(worst < 2.5 && round < 1e-6 && corner > -1e-3 && abs(size.width - Double(p.w)) < 1.5 && abs(size.height - Double(p.h)) < 1.5, "\(name): picture and handles agree, no empty edges",
+          "off by \(worst) px, round trip \(round), edge \(corner), \(p.w)x\(p.h) vs \(size)")
+}
+var spun = bends[bends.count - 2].1; spun.distortion.stretch = 10
+let before4 = GeometryMap(full: dots.fullSize, settings: spun).output(from: spots[0].0)
+var turnedOnce = spun; turnedOnce.rotate(clockwise: true)
+let after4 = GeometryMap(full: dots.fullSize, settings: turnedOnce).output(from: spots[0].0)
+check(abs(after4.x - (1 - before4.y)) < 1e-4 && abs(after4.y - before4.x) < 1e-4, "distortion and crop follow rotation", "\(before4) \(after4)")
+var cornered = bends.last!.1
+let c4 = GeometryMap(full: dots.fullSize, settings: cornered).output(from: spots[0].0); cornered.rotate(clockwise: true)
+let r4 = GeometryMap(full: dots.fullSize, settings: cornered).output(from: spots[0].0); cornered.flip()
+let f4 = GeometryMap(full: dots.fullSize, settings: cornered).output(from: spots[0].0)
+check(abs(r4.x - (1 - c4.y)) < 1e-4 && abs(r4.y - c4.x) < 1e-4 && abs(f4.x - (1 - r4.x)) < 1e-4, "corner crop follows rotation and flip")
+check(!CropMath.drag(CornerCrop(), corner: 0, dx: 2, dy: 2).points.contains { $0.x > 1 || $0.y > 1 } && CropMath.drag(CornerCrop(), corner: 0, dx: 2, dy: 2).isValid, "corners cannot fold over")
+
+print("Crop shapes")
+for shape in CropShape.allCases where shape != .rectangle {
+    var ok = true
+    for f in ExportOptions.Format.allCases {
+        var o = ExportOptions(); o.format = f
+        let url = tmp.appendingPathComponent("shape.\(f.fileExtension)")
+        try Exporter.export(flat, settings: edit { $0.shape = shape }, options: o, to: url, context: renderer.context)
+        let cg = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)!
+        let p = asPixels(cg)
+        let clear = p.d[3] < 0.01, white = p.at(0, 0).0 > 0.98 && p.d[3] > 0.99
+        if !(f == .png ? clear : white) || !near(p.at(300, 200).0, 0.5) { ok = false; print("       \(f.rawValue) corner \(p.at(0, 0)) \(p.d[3]) middle \(p.at(300, 200))") }
+    }
+    check(ok, "\(shape.rawValue): clear corners in PNG, white in others")
+}
+check(AspectPreset.r65x24.ratio! > 2.7 && AspectPreset.original.ratio == nil && AspectPreset.square.ratio == 1, "preset proportions")
+
+print("Masks")
+func masked(_ kind: Mask.Kind, _ f: (inout Mask) -> Void) -> EditSettings { var m = Mask(kind); m.adjust.exposure = 1; f(&m); return edit { $0.masks = [m] } }
+let round1 = pixels(flat, masked(.radial) { $0.area = Area(x: 0.25, y: 0.5, radiusX: 0.15, radiusY: 0.1) })
+check(round1.at(150, 200).0 > 0.6 && near(round1.at(450, 200).0, 0.5, 0.004) && near(round1.at(150, 275).0, 0.5, 0.004), "radial mask brightens only its ellipse", "\(round1.at(150, 200))")
+let inv = pixels(flat, masked(.radial) { $0.area = Area(x: 0.25, y: 0.5, radiusX: 0.15, radiusY: 0.1); $0.inverted = true })
+check(near(inv.at(150, 200).0, 0.5, 0.004) && inv.at(450, 200).0 > 0.6, "inverting a mask swaps inside and outside")
+let lin = pixels(flat, masked(.linear) { $0.area = Area(x: 0.5, y: 0.5, radiusX: 0.2, radiusY: 0.2) })
+check(lin.at(300, 20).0 > 0.6 && near(lin.at(300, 380).0, 0.5, 0.004) && (0..<399).allSatisfy { lin.at(300, $0).0 >= lin.at(300, $0 + 1).0 - 0.002 }, "linear mask fades evenly from the top")
+let tones = pixels(ramp, masked(.brightness) { $0.low = 70; $0.high = 100; $0.area.feather = 10 })
+check(near(tones.at(80, 8).0, plain.at(80, 8).0, 0.01) && tones.at(210, 8).0 > plain.at(210, 8).0 + 0.02, "brightness mask picks bright tones")
+let twoColors = try PhotoSource(url: makePhoto("two.png", 600, 400) { x, _ in x < 300 ? (0.6, 0.25, 0.2) : (0.2, 0.3, 0.6) })
+let pick = renderer.color(at: CGPoint(x: 0.2, y: 0.5), source: twoColors, settings: EditSettings())
+let red1 = pixels(twoColors, masked(.color) { $0.color = pick }), red0 = pixels(twoColors, EditSettings())
+check(red1.at(100, 200).0 > red0.at(100, 200).0 + 0.1 && near(red1.at(500, 200).2, red0.at(500, 200).2, 0.004), "color mask picks one color", "\(String(describing: pick)) \(red1.at(100, 200)) \(red1.at(500, 200))")
+let line1 = BrushStroke(points: [0.2, 0.5, 0.5, 0.5], radius: 0.05, softness: 40, erase: false)
+let rub = BrushStroke(points: [0.35, 0.3, 0.35, 0.7], radius: 0.04, softness: 0, erase: true)
+let painted = pixels(flat, masked(.brush) { $0.strokes = [line1, rub] })
+check(painted.at(130, 200).0 > 0.6 && near(painted.at(210, 200).0, 0.5, 0.004) && near(painted.at(450, 200).0, 0.5, 0.004), "brush paints and erases")
+// Growing a stroke bit by bit must give the same result as drawing it at once.
+var growing = masked(.brush) { $0.strokes = [rub, line1] }
+let stroke = (0..<40).flatMap { (i: Int) -> [Double] in let t = Double(i); return [0.1 + t * 0.02, 0.5 + 0.2 * sin(t / 5)] }
+for n in [2, 10, 24, 80] { growing.masks[0].strokes = [rub, line1, BrushStroke(points: Array(stroke.prefix(n)), radius: 0.06, softness: 80, erase: false)]; _ = pixels(flat, growing) }
+var atOnce = growing; atOnce.masks[0].id = UUID()
+let ga = pixels(flat, growing), gb = pixels(flat, atOnce)
+check(zip(ga.d, gb.d).allSatisfy { abs($0 - $1) < 1e-4 }, "painting live matches the saved result")
+let over = pixels(flat, masked(.linear) { $0.area = Area(x: 0.5, y: 0.5, radiusX: 0.2, radiusY: 0.3); $0.adjust.exposure = 4; $0.adjust.temperature = 60; $0.adjust.saturation = 40 })
+check((0..<399).allSatisfy { over.at(300, $0).0 >= over.at(300, $0 + 1).0 - 0.004 } && over.at(300, 5).0 <= 1.03 && over.at(300, 5).0 > over.at(300, 60).0, "a strong mask stays smooth and does not clip",
+      "\(stride(from: 0, to: 400, by: 25).map { String(format: "%.3f", over.at(300, $0).0) })")
+let darkMasked = edit { $0.masks = [{ var m = Mask(.linear); m.area = Area(x: 0.5, y: 0.5, radiusX: 0.2, radiusY: 0.4, angle: 70); m.adjust.exposure = 1.2; m.adjust.shadows = 30; m.adjust.temperature = -30; return m }()]; $0.grade = graded.grade }
+check(worstStep(asPixels(renderer.view(dark, settings: darkMasked, zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGColorSpace(name: CGColorSpace.sRGB)!)!.image), pixels(dark, darkMasked)) < 0.2, "masks and color wheels add no bands")
+let tinted = renderer.view(flat, settings: masked(.radial) { $0.area = Area(x: 0.5, y: 0.5, radiusX: 0.2, radiusY: 0.2) }, zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1), showing: nil)!
+check(tinted.overview != nil, "preview comes with a small overview")
+
+print("Blurs")
+let lines = try PhotoSource(url: makePhoto("lines.png", 600, 400) { x, y in (x / 4 + y / 4) % 2 == 0 ? (0.8, 0.8, 0.8) : (0.2, 0.2, 0.2) })
+func rough(_ p: Pixels, _ cx: Int, _ cy: Int) -> Double { // local contrast
+    var v: [Double] = []
+    for y in max(cy - 8, 0)..<min(cy + 8, p.h) { for x in max(cx - 8, 0)..<min(cx + 8, p.w) { v.append(p.at(x, y).0) } }
+    let mean = v.reduce(0, +) / Double(v.count)
+    return (v.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(v.count)).squareRoot()
+}
+let sharp = rough(pixels(lines, EditSettings()), 300, 200)
+func blurShot(_ kind: Blur.Kind, _ f: (inout Blur) -> Void = { _ in }) -> Pixels { var b = Blur(kind); b.amount = 70; f(&b); return pixels(lines, edit { $0.blurs = [b] }) }
+for kind in [Blur.Kind.radial, .tiltShift, .spin, .zoom] {
+    let p = blurShot(kind)
+    check(rough(p, 300, 200) > sharp * 0.6 && rough(p, 300, 15) < sharp * 0.5 && p.w == 600, "\(kind.name) blur: sharp centre, soft edges", "\(sharp) \(rough(p, 300, 200)) \(rough(p, 300, 15))")
+}
+for kind in [Blur.Kind.motion, .soft] { let p = blurShot(kind); check(rough(p, 300, 200) < sharp * 0.4 && near(p.at(2, 2).0, stats(p).mean, 0.12), "\(kind.name) blur covers the photo evenly", "\(rough(p, 300, 200))") }
+check(rough(pixels(lines, masked(.radial) { $0.adjust = LocalAdjustments(); $0.adjust.blur = 60; $0.area = Area(x: 0.2, y: 0.5, radiusX: 0.15, radiusY: 0.15, feather: 10) }), 120, 200) < sharp * 0.5, "a mask can blur its area")
+check(near(stats(blurShot(.background)).mean, stats(blurShot(.soft)).mean, 0.01), "background blur without a subject blurs everything")
+
 print("Saved settings")
 var full = edit { $0.exposure = 1.5; $0.grainAmount = 20; $0.crop = CropRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5); $0.curves.blue = curve.curves.rgb }
+full.masks = [{ var m = Mask(.radial); m.strokes = [line1]; m.color = [0.1, 0.2, 0.3]; return m }()]; full.blurs = [Blur(.zoom)]
+full.corners = CornerCrop(); full.shape = .arch; full.distortion.swirl = 12; full.grade = graded.grade
 full.whiteBalance = WhiteBalance(temperature: 5000, tint: 5, reference: ref)
 let store = EditStore(fallback: tmp.appendingPathComponent("fallback"))
 try store.save(full, for: flat.url)
@@ -302,7 +475,7 @@ try Data("junk".utf8).write(to: lib.file)
 let reread = lib.load()
 check(try reread.isEmpty && FileManager.default.contentsOfDirectory(atPath: lib.folder.path).contains { $0.hasPrefix("Photos-unreadable") }, "a damaged list is set aside, not overwritten")
 let pasted = EditSettings().applying(full, groups: SettingsGroup.defaults, for: ref)
-check(pasted.exposure == 1.5 && pasted.crop.isFull && pasted.whiteBalance?.temperature == 5000, "paste applies edits but not the crop")
+check(pasted.exposure == 1.5 && pasted.crop.isFull && pasted.masks.isEmpty && pasted.blurs.isEmpty && pasted.corners == nil && pasted.grade == graded.grade && pasted.whiteBalance?.temperature == 5000, "paste applies edits but not the crop")
 let presets = PresetStore(folder: tmp.appendingPathComponent("presets"))
 let preset = Preset(name: "Film", bundle: SettingsBundle(settings: full, groups: [.effects]))
 try presets.save(preset)
@@ -319,6 +492,7 @@ for path in CommandLine.arguments.dropFirst() {
     do {
         let p = try PhotoSource(url: URL(fileURLWithPath: path))
         print("  size \(p.fullSize), raw \(p.isRaw), as shot \(Int(p.asShot.temperature)) K tint \(Int(p.asShot.tint))")
+        print("  \(p.shot)")
         var s = EditSettings()
         func time(_ n: String, _ f: () -> Void) { let t = Date(); f(); print(String(format: "  %@: %.0f ms", n, -t.timeIntervalSinceNow * 1000)) }
         let z = 1600 / max(p.fullSize.width, p.fullSize.height), all = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -327,6 +501,18 @@ for path in CommandLine.arguments.dropFirst() {
         time("tone/color change") { _ = renderer.view(p, settings: s, zoom: z, region: all) }
         s.shadows = 45
         time("tone/color change again") { _ = renderer.view(p, settings: s, zoom: z, region: all) }
+        s.grade = graded.grade
+        time("color wheels") { _ = renderer.view(p, settings: s, zoom: z, region: all) }
+        var found = false
+        time("finding the subject") { found = p.subjectMask() != nil }
+        print("  subject found: \(found)")
+        var sm = Mask(.subject); sm.adjust.exposure = 0.5; s.masks = [sm]
+        time("subject mask") { _ = renderer.view(p, settings: s, zoom: z, region: all) }
+        for k in Blur.Kind.allCases { var t = s; t.blurs = [Blur(k)]; time("\(k.name) blur") { _ = renderer.view(p, settings: t, zoom: z, region: all) } }
+        var w = s; w.distortion.bulge = 30; w.distortion.vertical = 20
+        time("distortion") { _ = renderer.view(p, settings: w, zoom: z, region: all) }
+        for i in 0..<6 { time("zoom step \(i)") { _ = renderer.view(p, settings: s, zoom: z * pow(1.08, Double(i)), region: all) } }
+        time("distorted 100% view") { _ = renderer.view(p, settings: w, zoom: 1, region: CGRect(x: 0.4, y: 0.4, width: 0.25, height: 0.25)) }
         s.exposure = 0.5
         time("exposure change") { _ = renderer.view(p, settings: s, zoom: z, region: all) }
         s.exposure = 0.6

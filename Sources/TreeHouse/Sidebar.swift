@@ -11,7 +11,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 TreeMark().stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 30, height: 30)
-                Text("Tree House").font(Theme.font(20, .medium))
+                Text("Tree House").font(Theme.font(16, .semibold))
             }
             .padding(.horizontal, 16).padding(.top, 44).padding(.bottom, 18)
             .accessibilityElement(children: .combine)
@@ -42,7 +42,7 @@ struct Sidebar: View {
 
     private func heading(_ title: String, add: String, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
         HStack {
-            Text(title).font(Theme.font(13)).foregroundStyle(Theme.muted)
+            Text(title).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.muted)
             Spacer()
             Button(action: action) { Image(systemName: "plus").font(.system(size: 12)) }
                 .buttonStyle(QuietButton()).disabled(disabled).help(add).accessibilityLabel(add)
@@ -51,7 +51,7 @@ struct Sidebar: View {
     }
 
     private func hint(_ text: String) -> some View {
-        Text(text).font(Theme.font(12.5)).foregroundStyle(Theme.muted).padding(.horizontal, 8).padding(.vertical, 4)
+        Text(text).font(Theme.font(12)).foregroundStyle(Theme.muted).padding(.horizontal, 8).padding(.vertical, 4)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -63,7 +63,7 @@ struct Sidebar: View {
                 }
                 .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 5))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(e.name).font(Theme.font(13)).lineLimit(1).truncationMode(.middle)
+                    Text(e.name).font(Theme.font(12.5)).lineLimit(1).truncationMode(.middle)
                     Text((e.settings ?? EditSettings()) == EditSettings() ? "No edits yet" : "Edited")
                         .font(Theme.font(11)).foregroundStyle(Theme.muted)
                 }
@@ -82,7 +82,7 @@ struct Sidebar: View {
 
     private func preset(_ p: Preset) -> some View {
         Button { model.apply(p) } label: {
-            Text(p.name).font(Theme.font(13)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(p.name).font(Theme.font(12.5)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8).padding(.vertical, 7)
         }
         .buttonStyle(RowStyle(selected: false))

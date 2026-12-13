@@ -3,13 +3,15 @@ import PhotoCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum Tool { case none, crop, whiteBalance }
-enum ZoomLevel: Equatable {
-    case fit
-    /// Screen pixels per photo pixel; 1 is 100%.
-    case scale(CGFloat)
-    static let full = ZoomLevel.scale(1)
-    static let steps: [CGFloat] = [0.05, 0.1, 0.17, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.5, 2, 3, 4, 6, 8]
+enum Tool { case none, crop, mask, blur, whiteBalance }
+
+/// A line pulled out of the rulers, 0...1 across or down the photo.
+struct Guide: Identifiable, Equatable { var id = UUID(); var vertical: Bool; var at: CGFloat }
+
+struct BrushTip: Equatable {
+    var radius = 0.04 // fraction of the photo's longer side
+    var softness = 60.0
+    var erase = false
 }
 
 /// State of the one photo being edited, shared by every part of the window.
@@ -19,7 +21,7 @@ final class EditorModel: ObservableObject {
 
     // Photo and edits
     @Published private(set) var source: PhotoSource?
-    @Published var settings = EditSettings() { didSet { if settings != oldValue { settingsChanged() } } }
+    @Published var settings = EditSettings() { didSet { if settings != oldValue { refreshLayout(); settingsChanged() } } }
     @Published private(set) var isLoading = false
     @Published private(set) var rendered: RenderedView?
     @Published private(set) var canUndo = false
@@ -31,12 +33,31 @@ final class EditorModel: ObservableObject {
     @Published private(set) var thumbnails: [UUID: NSImage] = [:]
 
     // View
+    let viewport = Viewport()
     @Published var showOriginal = false { didSet { requestRender() } }
-    @Published var tool = Tool.none { didSet { if tool == .crop { zoom = .fit }; requestRender() } }
-    @Published var zoom = ZoomLevel.fit { didSet { requestRender() } }
-    @Published var center = CGPoint(x: 0.5, y: 0.5) { didSet { if center != oldValue { requestRender() } } }
-    /// Locked crop shape as width / height in pixels; nil is free.
-    @Published var cropAspect: Double?
+    @Published var tool = Tool.none { didSet { if tool != oldValue { toolChanged(from: oldValue) } } }
+    @Published var showsSidebar = true
+
+    // Crop
+    @Published private(set) var aspect = AspectPreset.original
+    /// Width over height typed in by hand; used instead of `aspect` when set.
+    @Published private(set) var customAspect: Double?
+    @Published private(set) var aspectTurned = false
+
+    // Masks and blurs
+    @Published var selectedMask: UUID? { didSet { if selectedMask != oldValue { painting = false; pickingColor = false; requestRender() } } }
+    @Published var selectedBlur: UUID?
+    /// Shows the selected mask in red.
+    @Published var showMask = false { didSet { requestRender() } }
+    @Published var brush = BrushTip()
+    @Published var painting = false
+    @Published var pickingColor = false { didSet { if pickingColor != oldValue { requestRender() } } }
+    /// Short work the user is waiting for.
+    @Published private(set) var busy: String?
+    private var strokeInProgress = false
+
+    // Lines pulled from the rulers; they belong to the window, not the photo's edits
+    @Published var guides: [Guide] = []
 
     // Presets, copy/paste, messages
     @Published private(set) var presets: [Preset] = []
@@ -61,8 +82,6 @@ final class EditorModel: ObservableObject {
     var clipboard = NSPasteboard.general { didSet { refreshPaste() } }
     private static let pasteType = NSPasteboard.PasteboardType("local.treehouse.edits")
 
-    private var viewSize = CGSize.zero
-    private(set) var pixelScale: CGFloat = 2
     private var rendering = false, renderAgain = false
     private var loadID = UUID()
     private var restoring = false
@@ -70,7 +89,12 @@ final class EditorModel: ObservableObject {
     private var undoStack: [EditSettings] = [], redoStack: [EditSettings] = []
     private var commitTask: Task<Void, Never>?, noticeTask: Task<Void, Never>?
 
+    /// From the original photo to what is on screen, and back.
+    private(set) var map = GeometryMap(full: CGSize(width: 1, height: 1), settings: EditSettings())
+    private var zoomTask: Task<Void, Never>?, lastZoomRender = Date.distantPast
+
     init() {
+        viewport.changed = { [weak self] live in self?.viewChanged(live) }
         reloadPresets()
         refreshPaste()
         entries = library.load()
@@ -154,13 +178,15 @@ final class EditorModel: ObservableObject {
             currentID = item.id
             saveLibrary()
 
+            tool = .none
             source = photo
             rendered = nil
             restoring = true; settings = saved; restoring = false
+            refreshLayout()
             committed = saved
             let past = history[item.id]
             undoStack = past?.undo ?? []; redoStack = past?.redo ?? []; updateUndoState()
-            tool = .none; zoom = .fit; center = CGPoint(x: 0.5, y: 0.5); showOriginal = false; cropAspect = nil
+            viewport.reset(); showOriginal = false; selectedMask = nil; selectedBlur = nil; guides = []
             thumbnailDue = true
             requestRender()
         }
@@ -171,7 +197,8 @@ final class EditorModel: ObservableObject {
         if entry.id == currentID {
             commit()
             loadID = UUID(); isLoading = false
-            source = nil; currentID = nil; rendered = nil; tool = .none
+            tool = .none
+            source = nil; currentID = nil; rendered = nil
             restoring = true; settings = EditSettings(); restoring = false
             committed = settings; undoStack = []; redoStack = []; updateUndoState()
         }
@@ -188,7 +215,7 @@ final class EditorModel: ObservableObject {
 
     /// Keeps the small picture in the list up to date with the edits.
     private func updateThumbnail() {
-        guard thumbnailDue, !rendering, zoom == .fit, tool != .crop, !showOriginal, settings == committed,
+        guard thumbnailDue, !rendering, viewport.zoom == .fit, tool != .crop, shownMask == nil, !showOriginal, settings == committed,
               let id = currentID, let image = rendered?.image else { return }
         thumbnailDue = false
         let k = min(160 / CGFloat(max(image.width, image.height)), 1)
@@ -213,6 +240,7 @@ final class EditorModel: ObservableObject {
         guard !restoring else { return }
         // A slider drag becomes one undo step: commit once things settle.
         commitTask?.cancel()
+        guard !strokeInProgress else { return }
         commitTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             if !Task.isCancelled { self?.commit() }
@@ -265,16 +293,245 @@ final class EditorModel: ObservableObject {
     private func restore(_ s: EditSettings) {
         committed = s
         restoring = true; settings = s; restoring = false
+        if !s.masks.contains(where: { $0.id == selectedMask }) { selectedMask = s.masks.last?.id }
+        if !s.blurs.contains(where: { $0.id == selectedBlur }) { selectedBlur = s.blurs.last?.id }
         updateUndoState()
         save()
     }
 
     private func updateUndoState() { canUndo = !undoStack.isEmpty; canRedo = !redoStack.isEmpty }
 
-    func resetAll() { settings = EditSettings(); commit() }
+    func resetAll() { settings = EditSettings(); selectedMask = nil; selectedBlur = nil; if tool == .crop { matchAspect() }; commit() }
     func rotate(clockwise: Bool) {
+        guard source != nil else { return }
         settings.rotate(clockwise: clockwise)
-        if let a = cropAspect { cropAspect = 1 / a }
+        if let a = customAspect { customAspect = 1 / a }
+    }
+
+    // MARK: Tools
+
+    private func toolChanged(from old: Tool) {
+        painting = false; pickingColor = false
+        if tool != .none { showOriginal = false }
+        viewport.locked = tool == .crop
+        if tool == .crop { matchAspect() }
+        if tool == .mask, selectedMask == nil { selectedMask = settings.masks.last?.id }
+        if tool == .blur, selectedBlur == nil { selectedBlur = settings.blurs.last?.id }
+        if tool == .mask, let m = currentMask, m.kind == .brush { painting = true }
+        refreshLayout()
+        requestRender()
+    }
+
+    /// Leaves whatever is in use, one step at a time. False if there was nothing to leave.
+    func escape() -> Bool {
+        if pickingColor { pickingColor = false }
+        else if painting, currentMask?.kind != .brush { painting = false }
+        else if tool != .none { tool = .none }
+        else if showOriginal { showOriginal = false }
+        else { return false }
+        return true
+    }
+
+    func toggle(_ t: Tool) { if source != nil { tool = tool == t ? .none : t } }
+
+    // MARK: Crop proportions
+
+    /// Size of the turned, uncropped photo.
+    private var frameSize: CGSize {
+        guard let source else { return CGSize(width: 1, height: 1) }
+        return Pipeline.outputSize(source.fullSize, settings: settings, includeCrop: false)
+    }
+    /// Locked crop shape as width / height in pixels; nil is free.
+    var cropAspect: Double? {
+        if let customAspect { return customAspect }
+        let f = frameSize, own = Double(f.width / f.height)
+        switch aspect {
+        case .free: return nil
+        case .original: return aspectTurned ? 1 / own : own
+        default:
+            let r = aspect.ratio ?? 1
+            return (own >= 1) != aspectTurned ? r : 1 / r
+        }
+    }
+    func choose(_ a: AspectPreset) { customAspect = nil; aspect = a; if a == .original { aspectTurned = false }; fitCrop() }
+    func chooseCustom(_ ratio: Double) { customAspect = min(max(ratio, 0.1), 10); fitCrop() }
+    func turnAspect() {
+        if let a = customAspect { customAspect = 1 / a } else { aspectTurned.toggle() }
+        fitCrop()
+    }
+    private func fitCrop() {
+        guard let a = cropAspect else { return }
+        settings.crop = CropMath.fit(settings.crop, ratio: a * Double(frameSize.height / frameSize.width))
+    }
+    /// Starts from the photo's own proportions, or from those of the crop already made.
+    private func matchAspect() {
+        customAspect = nil; aspectTurned = false; aspect = .original
+        let f = frameSize, c = settings.crop, now = c.width * Double(f.width) / (c.height * Double(f.height))
+        guard !c.isFull else { return }
+        for a in AspectPreset.allCases where a != .free {
+            for turned in [false, true] {
+                aspect = a; aspectTurned = turned
+                if let r = cropAspect, abs(r / now - 1) < 0.004 { return }
+            }
+        }
+        aspect = .free; aspectTurned = false
+    }
+
+    /// Switches between a straight crop and one with four loose corners.
+    var cropsCorners: Bool {
+        get { settings.corners != nil }
+        set {
+            guard newValue != cropsCorners else { return }
+            if newValue { settings.corners = CornerCrop(settings.crop) } else {
+                let b = settings.corners?.bounds ?? CropRect()
+                settings.corners = nil; settings.crop = b
+                matchAspect()
+            }
+        }
+    }
+
+    // MARK: Masks and blurs
+
+    var currentMask: Mask? { settings.masks.first { $0.id == selectedMask } }
+    var currentBlur: Blur? { settings.blurs.first { $0.id == selectedBlur } }
+
+    func change(mask id: UUID? = nil, _ work: (inout Mask) -> Void) {
+        if let i = settings.masks.firstIndex(where: { $0.id == id ?? selectedMask }) { work(&settings.masks[i]) }
+    }
+    func changeBlur(_ id: UUID? = nil, _ work: (inout Blur) -> Void) {
+        if let i = settings.blurs.firstIndex(where: { $0.id == id ?? selectedBlur }) { work(&settings.blurs[i]) }
+    }
+
+    /// Red shows until the first adjustment, so it is clear what the mask covers.
+    private var shownMask: UUID? {
+        guard tool == .mask, !showOriginal, let m = currentMask, !pickingColor else { return nil }
+        return showMask || strokeInProgress || m.adjust == LocalAdjustments() ? m.id : nil
+    }
+
+    /// The middle of what is on screen, in the original photo.
+    private var spotInView: CGPoint {
+        let p = toPhoto(CGPoint(x: viewport.size.width / 2, y: viewport.size.height / 2))
+        return CGPoint(x: min(max(p.x, 0.1), 0.9), y: min(max(p.y, 0.1), 0.9))
+    }
+
+    func add(_ kind: Mask.Kind) {
+        var m = Mask(kind)
+        let c = spotInView
+        switch kind {
+        case .radial: m.area = Area(x: c.x, y: c.y, radiusX: 0.2, radiusY: 0.2)
+        case .linear: m.area = Area(x: c.x, y: c.y, radiusX: 0.25, radiusY: 0.12, angle: uprightAngle)
+        case .brightness: m.area.feather = 30
+        default: break
+        }
+        let insert = { [weak self] in
+            guard let self else { return }
+            self.commit()
+            self.tool = .mask
+            self.settings.masks.append(m)
+            self.selectedMask = m.id
+            self.painting = kind == .brush
+            self.pickingColor = kind == .color
+            self.brush.erase = false
+        }
+        if kind == .subject { findSubject(then: insert) } else { insert() }
+    }
+
+    func add(_ kind: Blur.Kind) {
+        var b = Blur(kind)
+        let c = spotInView
+        b.area.x = c.x; b.area.y = c.y
+        if kind == .tiltShift || kind == .motion { b.area.angle = uprightAngle }
+        let insert = { [weak self] in
+            guard let self else { return }
+            self.commit()
+            self.tool = .blur
+            self.settings.blurs.append(b)
+            self.selectedBlur = b.id
+        }
+        if kind == .background { findSubject(then: insert) } else { insert() }
+    }
+
+    /// Placed shapes live on the original photo; this makes new ones start level on screen.
+    private var uprightAngle: Double { Double((4 - settings.quarterTurns % 4) % 4) * 90 }
+
+    private func findSubject(then work: @escaping @MainActor () -> Void) {
+        guard let source, busy == nil else { return }
+        busy = "Finding the subject…"
+        renderQueue.async {
+            let found = source.subjectMask() != nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.busy = nil
+                    guard source === self.source else { return }
+                    if found { work() } else { self.show("No clear subject found. Try the brush instead.") }
+                }
+            }
+        }
+    }
+
+    func deleteMask(_ id: UUID) {
+        commit()
+        settings.masks.removeAll { $0.id == id }
+        if selectedMask == id { selectedMask = settings.masks.last?.id }
+        commit()
+    }
+    func deleteBlur(_ id: UUID) {
+        commit()
+        settings.blurs.removeAll { $0.id == id }
+        if selectedBlur == id { selectedBlur = settings.blurs.last?.id }
+        commit()
+    }
+    var hasSelection: Bool { (tool == .mask && currentMask != nil) || (tool == .blur && currentBlur != nil) }
+    func deleteSelection() {
+        if tool == .mask, let id = selectedMask { deleteMask(id) } else if tool == .blur, let id = selectedBlur { deleteBlur(id) }
+    }
+    func duplicateSelection() {
+        commit()
+        if tool == .mask, var m = currentMask {
+            m.id = UUID(); m.area.x = min(m.area.x + 0.04, 1); m.area.y = min(m.area.y + 0.04, 1)
+            settings.masks.append(m); selectedMask = m.id
+        } else if tool == .blur, var b = currentBlur {
+            b.id = UUID(); settings.blurs.append(b); selectedBlur = b.id
+        }
+        commit()
+    }
+
+    /// Adds to the stroke being painted; `first` starts a new one. `p` is in canvas points.
+    func paint(at p: CGPoint, first: Bool) {
+        guard let source, let mask = currentMask else { return }
+        let q = toPhoto(p), x = (Double(q.x) * 1e4).rounded() / 1e4, y = (Double(q.y) * 1e4).rounded() / 1e4
+        strokeInProgress = true
+        if first {
+            change { $0.strokes.append(BrushStroke(points: [x, y], radius: brush.radius, softness: brush.softness, erase: brush.erase != mask.inverted)) }
+        } else if let last = mask.strokes.last?.points.suffix(2), last.count == 2 {
+            let f = source.fullSize, long = Double(max(f.width, f.height))
+            let moved = hypot((x - last.first!) * Double(f.width), (y - last.last!) * Double(f.height)) / long
+            if moved > max(brush.radius * 0.12, 0.0006) { change { $0.strokes[$0.strokes.count - 1].points += [x, y] } }
+        }
+    }
+    func endDrag() {
+        guard strokeInProgress else { return }
+        strokeInProgress = false
+        commit()
+        requestRender()
+    }
+    /// Holds back undo steps until a drag on the photo ends.
+    func beginDrag() { strokeInProgress = tool == .mask && painting }
+
+    func pickColor(at p: CGPoint) {
+        guard let source, let id = selectedMask else { return }
+        let spot = toPhoto(p), current = settings
+        guard CGRect(x: 0, y: 0, width: 1, height: 1).contains(spot) else { return }
+        renderQueue.async { [renderer] in
+            let color = renderer.color(at: spot, source: source, settings: current)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard source === self.source, let color else { return }
+                    self.change(mask: id) { $0.color = color }
+                    self.pickingColor = false
+                }
+            }
+        }
     }
 
     // MARK: Copy, paste and presets
@@ -284,7 +541,7 @@ final class EditorModel: ObservableObject {
         clipboard.clearContents()
         clipboard.setData(data, forType: Self.pasteType)
         refreshPaste()
-        show("Edits copied. Open another photo and paste them.")
+        show("Edits copied. Open another photo and press ⌘V.")
     }
 
     func pasteEdits() {
@@ -392,81 +649,30 @@ final class EditorModel: ObservableObject {
 
     var includeCrop: Bool { tool != .crop }
 
-    /// Finished size in photo pixels.
-    var outputSize: CGSize {
-        guard let source else { return .zero }
-        return Pipeline.outputSize(source.fullSize, settings: settings, includeCrop: includeCrop)
+    private func refreshLayout() {
+        guard let source else { return }
+        map = GeometryMap(full: source.fullSize, settings: settings, includeCrop: includeCrop)
+        if viewport.photoSize != map.output { viewport.photoSize = map.output }
     }
 
-    /// Screen pixels per photo pixel.
-    var effectiveZoom: CGFloat {
-        if case .scale(let z) = zoom { return z }
-        return fitZoom
+    /// Canvas points to the original photo, 0...1 from its top left.
+    func toPhoto(_ p: CGPoint) -> CGPoint {
+        let r = viewport.photoRect
+        return map.photo(from: CGPoint(x: (p.x - r.minX) / max(r.width, 1), y: (p.y - r.minY) / max(r.height, 1)))
+    }
+    func toCanvas(_ p: CGPoint) -> CGPoint {
+        let r = viewport.photoRect, o = map.output(from: p)
+        return CGPoint(x: r.minX + o.x * r.width, y: r.minY + o.y * r.height)
     }
 
-    private var fitZoom: CGFloat {
-        let o = outputSize
-        guard o.width > 0, o.height > 0 else { return 1 }
-        let pad: CGFloat = tool == .crop ? 72 : 48
-        return max(min((viewSize.width - pad) * pixelScale / o.width, (viewSize.height - pad) * pixelScale / o.height, 2), 0.01)
-    }
-
-    func zoomIn() {
-        guard source != nil, tool != .crop, let next = ZoomLevel.steps.first(where: { $0 > effectiveZoom * 1.02 }) else { return }
-        zoom = .scale(next)
-        pan(from: center, by: .zero)
-    }
-
-    /// Steps out until the whole photo fits.
-    func zoomOut() {
-        guard source != nil, tool != .crop, zoom != .fit else { return }
-        if let next = ZoomLevel.steps.last(where: { $0 < effectiveZoom * 0.98 }), next > fitZoom { zoom = .scale(next) } else { zoom = .fit }
-        pan(from: center, by: .zero)
-    }
-
-    /// Where the whole photo sits in the canvas, in points. Larger than the canvas when zoomed in.
-    var photoRect: CGRect {
-        let z = effectiveZoom / pixelScale
-        let size = CGSize(width: outputSize.width * z, height: outputSize.height * z)
-        func origin(_ view: CGFloat, _ photo: CGFloat, _ c: CGFloat) -> CGFloat {
-            let o = photo <= view ? (view - photo) / 2 : min(max(view / 2 - photo * c, view - photo), 0)
-            return (o * pixelScale).rounded() / pixelScale // sit exactly on screen pixels
+    /// While zooming, the picture on screen is resized at once and redrawn sharply a moment later.
+    private func viewChanged(_ live: Bool) {
+        zoomTask?.cancel()
+        guard live, -lastZoomRender.timeIntervalSinceNow < 0.25 else { lastZoomRender = Date(); requestRender(); return }
+        zoomTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            if !Task.isCancelled { self?.lastZoomRender = Date(); self?.requestRender() }
         }
-        return CGRect(x: origin(viewSize.width, size.width, center.x),
-                      y: origin(viewSize.height, size.height, center.y), width: size.width, height: size.height)
-    }
-
-    func photoPoint(_ p: CGPoint) -> CGPoint {
-        let r = photoRect
-        return CGPoint(x: (p.x - r.minX) / max(r.width, 1), y: (p.y - r.minY) / max(r.height, 1))
-    }
-
-    func pan(from start: CGPoint, by d: CGSize) {
-        let r = photoRect
-        func move(_ c: CGFloat, _ delta: CGFloat, _ photo: CGFloat, _ view: CGFloat) -> CGFloat {
-            guard photo > view else { return 0.5 }
-            let half = view / photo / 2
-            return min(max(c - delta / photo, half), 1 - half)
-        }
-        center = CGPoint(x: move(start.x, d.width, r.width, viewSize.width),
-                         y: move(start.y, d.height, r.height, viewSize.height))
-    }
-
-    func toggleZoom(at p: CGPoint? = nil) {
-        guard tool != .crop else { return }
-        if zoom == .fit {
-            let target = p.map(photoPoint) ?? CGPoint(x: 0.5, y: 0.5)
-            zoom = .full
-            center = target
-            pan(from: target, by: .zero) // keeps the centre within the photo
-        } else { zoom = .fit }
-    }
-
-    func setView(size: CGSize, pixelScale s: CGFloat) {
-        guard size != viewSize || s != pixelScale else { return }
-        objectWillChange.send()
-        viewSize = size; pixelScale = s
-        requestRender()
     }
 
     // MARK: Rendering
@@ -474,15 +680,16 @@ final class EditorModel: ObservableObject {
     /// Renders the newest state; requests made during a render collapse into one more.
     func requestRender() {
         guard !rendering else { renderAgain = true; return }
-        guard let source, viewSize.width > 1, viewSize.height > 1 else { return }
+        guard let source, viewport.size.width > 1, viewport.size.height > 1 else { return }
+        let r = viewport.photoRect, visible = r.intersection(CGRect(origin: .zero, size: viewport.size))
+        guard !visible.isEmpty else { return }
         rendering = true
-        let settings = shownSettings, crop = includeCrop, zoom = effectiveZoom, r = photoRect, space = displaySpace
-        let visible = r.intersection(CGRect(origin: .zero, size: viewSize))
+        let settings = shownSettings, crop = includeCrop, zoom = viewport.scale, space = displaySpace, mask = shownMask
         let region = CGRect(x: (visible.minX - r.minX) / r.width, y: (visible.minY - r.minY) / r.height,
                             width: visible.width / r.width, height: visible.height / r.height)
         renderQueue.async { [renderer] in
             let result = autoreleasepool {
-                renderer.view(source, settings: settings, zoom: zoom, region: region, includeCrop: crop, display: space)
+                renderer.view(source, settings: settings, zoom: zoom, region: region, includeCrop: crop, showing: mask, display: space)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -496,7 +703,9 @@ final class EditorModel: ObservableObject {
 
     var isRendering: Bool { rendering }
 
-    func pickWhiteBalance(at point: CGPoint) {
+    /// `p` is in canvas points.
+    func pickWhiteBalance(at p: CGPoint) {
+        let point = toPhoto(p)
         guard let source, CGRect(x: 0, y: 0, width: 1, height: 1).contains(point) else { return }
         let current = settings
         renderQueue.async { [renderer] in

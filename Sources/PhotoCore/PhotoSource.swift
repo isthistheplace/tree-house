@@ -34,11 +34,17 @@ public final class PhotoSource {
     public let fullSize: CGSize
     public let properties: [CFString: Any]
 
+    public private(set) lazy var shot = ShotDetails(properties)
+
     /// Exact black-and-white range of the file: 8 for JPEG, more for RAW and 16-bit files.
     public let bitDepth: Int
     private let bitmap: CIImage?
     private let raw: CIRAWFilter?
     private let rawLock = NSLock()
+    /// The main subject, once it has been looked for.
+    var subject: (image: CIImage?, searched: Bool)?
+    let subjectLock = NSLock()
+    let brush = BrushRaster()
 
     public init(url: URL) throws {
         self.url = url
@@ -135,7 +141,7 @@ public final class PhotoSource {
         return top * pow(2, settings.exposure)
     }
     private var lastWhite: (WhiteBalance, Double)?
-    private static let probe = CIContext(options: [.workingColorSpace: Pipeline.workingSpace, .workingFormat: CIFormat.RGBAh.rawValue])
+    static let probe = CIContext(options: [.workingColorSpace: Pipeline.workingSpace, .workingFormat: CIFormat.RGBAh.rawValue])
 }
 
 extension CIImage {

@@ -37,7 +37,8 @@ public enum Exporter {
         }
         let photo = Pipeline.outputSize(source.fullSize, settings: settings)
         // The chosen size includes the frame.
-        let size = options.frame.layout(photo: photo).outer
+        let shot = source.shot
+        let size = options.frame.layout(photo: photo, shot: shot).outer
         var scale: CGFloat = 1
         if let edge = options.longEdge, edge > 0 { scale = min(CGFloat(edge) / max(size.width, size.height), 1) }
 
@@ -45,7 +46,8 @@ public enum Exporter {
             throw PhotoError.unreadable(source.url.lastPathComponent)
         }
         var out = Pipeline.render(base, source: source, settings: settings, scale: scale)
-        out = options.frame.apply(to: out)
+        out = options.frame.apply(to: out, shot: shot)
+        if options.format != .png { out = Pipeline.onWhite(out, settings) }
         // JPEG holds 8 bits per channel and HEIC gets 10; PNG and TIFF keep all 16.
         let deep = options.format != .jpeg
         if options.format.hasQuality { out = Pipeline.dithered(out, bits: deep ? 10 : 8) }
@@ -96,10 +98,10 @@ extension Renderer {
     public func framedPreview(_ source: PhotoSource, settings: EditSettings, frame: FrameOptions, longEdge: CGFloat,
                               display: CGColorSpace? = nil) -> CGImage? {
         let full = max(source.fullSize.width, source.fullSize.height)
-        let size = frame.layout(photo: Pipeline.outputSize(source.fullSize, settings: settings)).outer
+        let size = frame.layout(photo: Pipeline.outputSize(source.fullSize, settings: settings), shot: source.shot).outer
         let scale = min(longEdge / max(size.width, size.height), 1200 / full, 1)
-        guard let base = decoded(source, scale: scale, settings: settings) else { return nil }
-        let out = frame.apply(to: Pipeline.render(base, source: source, settings: settings, scale: scale))
+        guard let base = base(source, scale: scale, settings: settings) else { return nil }
+        let out = Pipeline.onWhite(frame.apply(to: Pipeline.render(base, source: source, settings: settings, scale: scale), shot: source.shot), settings)
         return context.createCGImage(Pipeline.dithered(out, bits: 8), from: out.extent, format: .RGBA8,
                                      colorSpace: display ?? Pipeline.displayP3)
     }

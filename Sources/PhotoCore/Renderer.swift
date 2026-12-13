@@ -18,6 +18,8 @@ public struct RenderedView {
     /// Part of the finished photo this image shows: 0...1, top-left origin.
     public let region: CGRect
     public let histogram: Histogram
+    /// The whole finished photo, small. Fills in around `image` while zooming and panning.
+    public let overview: CGImage?
 }
 
 /// Renders previews for one photo at a time. Call from a single background queue.
@@ -45,18 +47,31 @@ public final class Renderer {
         context.render(image, to: buffer, bounds: image.extent, colorSpace: Pipeline.workingSpace)
         let stored = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: Pipeline.workingSpace])
         cache.append((source, key, stored))
-        if cache.count > 3 { cache.removeFirst() }
+        if cache.count > 5 { cache.removeFirst() }
         return stored
+    }
+
+    /// The photo at exactly this scale. Files are decoded at a few set sizes and resized from
+    /// there, because zooming passes through many scales and decoding RAW for each is slow.
+    func base(_ source: PhotoSource, scale: CGFloat, settings: EditSettings) -> CIImage? {
+        let step = min(pow(2, (log2(scale) * 2).rounded(.up) / 2), 1)
+        guard let image = decoded(source, scale: step, settings: settings) else { return nil }
+        let size = CGSize(width: max((source.fullSize.width * scale).rounded(), 1), height: max((source.fullSize.height * scale).rounded(), 1))
+        guard size != image.extent.size, scale < 1 else { return image }
+        return image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [
+            "inputScale": size.height / image.extent.height,
+            "inputAspectRatio": (size.width / image.extent.width) / (size.height / image.extent.height),
+        ]).cropped(to: CGRect(origin: .zero, size: size))
     }
 
     /// `zoom` is screen pixels per photo pixel. `region` is the visible part, 0...1 from top left.
     /// `display` is the screen's own color space: rendering straight into it means colors
     /// are rounded once, not again when the system converts them for the screen.
     public func view(_ source: PhotoSource, settings: EditSettings, zoom: CGFloat, region: CGRect,
-                     includeCrop: Bool = true, display: CGColorSpace? = nil) -> RenderedView? {
+                     includeCrop: Bool = true, showing mask: UUID? = nil, display: CGColorSpace? = nil) -> RenderedView? {
         let scale = min(zoom, 1)
-        guard let base = decoded(source, scale: scale, settings: settings) else { return nil }
-        let out = Pipeline.render(base, source: source, settings: settings, scale: scale, includeCrop: includeCrop)
+        guard let base = base(source, scale: scale, settings: settings) else { return nil }
+        let out = Pipeline.onWhite(Pipeline.render(base, source: source, settings: settings, scale: scale, includeCrop: includeCrop, showing: mask), settings)
         let e = out.extent
         var rect = CGRect(x: region.minX * e.width, y: (1 - region.maxY) * e.height,
                           width: region.width * e.width, height: region.height * e.height).integral
@@ -66,29 +81,28 @@ public final class Renderer {
 
         let shown = CGRect(x: rect.minX / e.width, y: 1 - rect.maxY / e.height,
                            width: rect.width / e.width, height: rect.height / e.height)
-        return RenderedView(image: image, region: shown,
-                            histogram: histogram(source, settings: settings, scale: scale, includeCrop: includeCrop))
+        let (bins, small) = overview(source, settings: settings, scale: scale, includeCrop: includeCrop)
+        return RenderedView(image: image, region: shown, histogram: bins, overview: small)
     }
 
     /// Measures the whole photo, also when zoomed in.
-    private func histogram(_ source: PhotoSource, settings: EditSettings, scale: CGFloat, includeCrop: Bool) -> Histogram {
+    private func overview(_ source: PhotoSource, settings: EditSettings, scale: CGFloat, includeCrop: Bool) -> (Histogram, CGImage?) {
         let small = min(640 / max(source.fullSize.width, source.fullSize.height), scale)
-        guard let base = decoded(source, scale: small, settings: settings) else { return Histogram() }
+        guard let base = base(source, scale: small, settings: settings) else { return (Histogram(), nil) }
         let out = Pipeline.render(base, source: source, settings: settings, scale: small, includeCrop: includeCrop)
-        let w = Int(out.extent.width), h = Int(out.extent.height)
-        var data = Data(count: w * h * 4)
-        data.withUnsafeMutableBytes {
-            context.render(out, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: out.extent,
-                           format: .RGBA8, colorSpace: Pipeline.displayP3)
-        }
-        return Self.histogram(data)
+        guard let image = bitmap(out, rect: out.extent, space: Pipeline.displayP3, dither: false),
+              let data = image.dataProvider?.data as Data? else { return (Histogram(), nil) }
+        // Parts outside a shaped crop are transparent, and not part of the photo.
+        let shaped = includeCrop && settings.shape != .rectangle
+        let picture = shaped ? bitmap(Pipeline.onWhite(out, settings), rect: out.extent, space: Pipeline.displayP3, dither: false) : image
+        return (Self.histogram(data, skippingClear: shaped), picture)
     }
 
-    private func bitmap(_ image: CIImage, rect: CGRect, space: CGColorSpace) -> CGImage? {
+    private func bitmap(_ image: CIImage, rect: CGRect, space: CGColorSpace, dither: Bool = true) -> CGImage? {
         let w = Int(rect.width), h = Int(rect.height), row = w * 4
         var data = Data(count: row * h)
         data.withUnsafeMutableBytes {
-            context.render(Pipeline.dithered(image, bits: 8), toBitmap: $0.baseAddress!, rowBytes: row, bounds: rect,
+            context.render(dither ? Pipeline.dithered(image, bits: 8) : image, toBitmap: $0.baseAddress!, rowBytes: row, bounds: rect,
                            format: .RGBA8, colorSpace: space)
         }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
@@ -97,10 +111,10 @@ public final class Renderer {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    static func histogram(_ data: Data) -> Histogram {
+    static func histogram(_ data: Data, skippingClear: Bool = false) -> Histogram {
         var r = [Int](repeating: 0, count: 256), g = r, b = r, l = r, dark = 0, bright = 0, n = 0
         data.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
-            for i in stride(from: 0, to: p.count - 3, by: 4) {
+            for i in stride(from: 0, to: p.count - 3, by: 4) where !skippingClear || p[i + 3] > 250 {
                 let x = Int(p[i]), y = Int(p[i + 1]), z = Int(p[i + 2])
                 r[x] += 1; g[y] += 1; b[z] += 1; n += 1
                 l[min((x * 229 + y * 692 + z * 79 + 500) / 1000, 255)] += 1
@@ -120,9 +134,8 @@ public final class Renderer {
     }
 
     /// Finds the white balance that makes the clicked spot neutral grey.
-    /// `point` is in the finished photo, 0...1 from top left.
-    public func whiteBalance(neutralAt point: CGPoint, source: PhotoSource,
-                             settings: EditSettings, includeCrop: Bool = true) -> WhiteBalance? {
+    /// `point` is in the original photo, 0...1 from top left.
+    public func whiteBalance(neutralAt point: CGPoint, source: PhotoSource, settings: EditSettings) -> WhiteBalance? {
         let scale = min(800 / max(source.fullSize.width, source.fullSize.height), 1)
 
         func sample(_ mired: Double, _ tint: Double) -> (Double, Double)? {
@@ -130,7 +143,7 @@ public final class Renderer {
             s.exposure = 0
             s.whiteBalance = WhiteBalance(temperature: 1e6 / mired, tint: tint, reference: source.asShot)
             guard let image = source.decode(scale: scale, settings: s) else { return nil }
-            let shown = Pipeline.geometry(source.balance(image, settings: s), settings: s, includeCrop: includeCrop)
+            let shown = source.balance(image, settings: s)
             let e = shown.extent
             let spot = CGRect(x: point.x * e.width - 2, y: (1 - point.y) * e.height - 2, width: 5, height: 5).integral.intersection(e)
             guard !spot.isEmpty else { return nil }
@@ -163,5 +176,18 @@ public final class Renderer {
             m = nm; t = nt; e = next
         }
         return WhiteBalance(temperature: (1e6 / m).rounded(), tint: t.rounded(), reference: source.asShot)
+    }
+
+    /// The photo's color at a spot, as a color range mask compares it. `point` is in the original photo.
+    public func color(at point: CGPoint, source: PhotoSource, settings: EditSettings) -> [Double]? {
+        let scale = min(800 / max(source.fullSize.width, source.fullSize.height), 1)
+        guard let image = base(source, scale: scale, settings: settings).map({ source.balance($0, settings: settings) }) else { return nil }
+        let e = image.extent
+        let spot = CGRect(x: point.x * e.width - 1, y: (1 - point.y) * e.height - 1, width: 3, height: 3).integral.intersection(e)
+        guard !spot.isEmpty else { return nil }
+        var px = [Float](repeating: 0, count: 4)
+        context.render(image.applyingFilter("CIAreaAverage", parameters: ["inputExtent": CIVector(cgRect: spot)]), toBitmap: &px, rowBytes: 16,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: Pipeline.workingSpace)
+        return px[0..<3].map { pow(min(max(Double($0), 0), 1), 1 / 2.2) }
     }
 }

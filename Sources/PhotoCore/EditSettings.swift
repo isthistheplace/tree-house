@@ -61,6 +61,28 @@ public struct BandAdjustment: Codable, Equatable {
     public init() {}
 }
 
+/// One color wheel: which color to add, how much, and how bright to make those tones.
+public struct ColorWheel: Codable, Equatable {
+    public var hue = 0.0 // degrees
+    public var amount = 0.0 // 0...100
+    public var luminance = 0.0
+    public init(hue: Double = 0, amount: Double = 0, luminance: Double = 0) {
+        self.hue = hue; self.amount = amount; self.luminance = luminance
+    }
+    public var isNeutral: Bool { amount == 0 && luminance == 0 }
+}
+
+/// Separate colors for the dark, middle and bright parts of a photo.
+public struct ColorGrade: Codable, Equatable {
+    public var shadows = ColorWheel(), midtones = ColorWheel(), highlights = ColorWheel()
+    /// How far the three ranges reach into each other, 0...100.
+    public var blending = 50.0
+    /// Above 0 treats more of the photo as highlights, below 0 as shadows.
+    public var balance = 0.0
+    public init() {}
+    public var isNeutral: Bool { shadows.isNeutral && midtones.isNeutral && highlights.isNeutral }
+}
+
 /// Crop rectangle in 0...1 units with a top-left origin, measured after
 /// rotation and straightening.
 public struct CropRect: Codable, Equatable {
@@ -72,9 +94,47 @@ public struct CropRect: Codable, Equatable {
     public var isFull: Bool { self == CropRect() }
 }
 
+/// Bends and tilts applied to the whole frame. All -100...100.
+public struct Distortion: Codable, Equatable {
+    public var vertical = 0.0, horizontal = 0.0 // perspective
+    public var stretch = 0.0
+    public var bulge = 0.0
+    public var swirl = 0.0
+    public init() {}
+}
+
+/// Four corners that get pulled out into a rectangle, in 0...1 frame units with a top-left origin.
+public struct CornerCrop: Codable, Equatable {
+    public var topLeft = CurvePoint(0, 0), topRight = CurvePoint(1, 0)
+    public var bottomRight = CurvePoint(1, 1), bottomLeft = CurvePoint(0, 1)
+    public init() {}
+    public init(_ c: CropRect) {
+        topLeft = CurvePoint(c.x, c.y); topRight = CurvePoint(c.x + c.width, c.y)
+        bottomRight = CurvePoint(c.x + c.width, c.y + c.height); bottomLeft = CurvePoint(c.x, c.y + c.height)
+    }
+    /// Clockwise from the top left.
+    public var points: [CurvePoint] {
+        get { [topLeft, topRight, bottomRight, bottomLeft] }
+        set { topLeft = newValue[0]; topRight = newValue[1]; bottomRight = newValue[2]; bottomLeft = newValue[3] }
+    }
+    /// Corners must keep their order and not fold over, or there is no sensible picture to make.
+    public var isValid: Bool {
+        let p = points
+        return (0..<4).allSatisfy { i in
+            let a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4]
+            return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.002
+        }
+    }
+    /// The upright rectangle around the corners.
+    public var bounds: CropRect {
+        let xs = points.map(\.x), ys = points.map(\.y)
+        return CropRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+    }
+}
+
 /// Parts of an edit that can be copied or saved independently.
 public enum SettingsGroup: String, Codable, CaseIterable, Identifiable {
-    case light, curves, whiteBalance, color, effects, detail, geometry
+    case light, curves, whiteBalance, color, grading, effects, detail, masks, blurs, geometry
     public var id: String { rawValue }
     public var label: String {
         switch self {
@@ -82,13 +142,17 @@ public enum SettingsGroup: String, Codable, CaseIterable, Identifiable {
         case .curves: return "Tone curves"
         case .whiteBalance: return "White balance"
         case .color: return "Color (vibrance, saturation, color mixer)"
+        case .grading: return "Color wheels"
+        case .masks: return "Masks"
+        case .blurs: return "Blurs"
         case .effects: return "Effects (clarity, vignette, grain)"
         case .detail: return "Detail (sharpening, noise reduction)"
-        case .geometry: return "Crop and rotation"
+        case .geometry: return "Crop, rotation and distortion"
         }
     }
-    /// Crop belongs to one photo, so it is left out unless asked for.
-    public static let defaults = Set(allCases).subtracting([.geometry])
+    /// These are placed by hand on one photo, so they are left out unless asked for.
+    public static let placed: Set<SettingsGroup> = [.masks, .blurs, .geometry]
+    public static let defaults = Set(allCases).subtracting(placed)
 }
 
 /// Everything the user did to a photo. The original file is never changed.
@@ -109,6 +173,7 @@ public struct EditSettings: Equatable {
     public var vibrance = 0.0
     public var saturation = 0.0
     public var bands = Array(repeating: BandAdjustment(), count: ColorBand.allCases.count)
+    public var grade = ColorGrade()
     // Effects
     public var clarity = 0.0
     public var vignette = 0.0
@@ -118,11 +183,18 @@ public struct EditSettings: Equatable {
     // Detail
     public var sharpening = 0.0
     public var noiseReduction = 0.0
+    // Placed on the photo; applied in order
+    public var masks: [Mask] = []
+    public var blurs: [Blur] = []
     // Geometry
     public var quarterTurns = 0 // clockwise
     public var flipped = false
     public var straighten = 0.0 // degrees clockwise, -45...45
+    public var distortion = Distortion()
     public var crop = CropRect()
+    /// Replaces `crop` when set.
+    public var corners: CornerCrop?
+    public var shape = CropShape.rectangle
 
     public init() {}
 
@@ -143,6 +215,9 @@ public struct EditSettings: Equatable {
         if groups.contains(.color) {
             r.vibrance = other.vibrance; r.saturation = other.saturation; r.bands = other.bands
         }
+        if groups.contains(.grading) { r.grade = other.grade }
+        if groups.contains(.masks) { r.masks = other.masks }
+        if groups.contains(.blurs) { r.blurs = other.blurs }
         if groups.contains(.effects) {
             r.clarity = other.clarity; r.vignette = other.vignette
             r.grainAmount = other.grainAmount; r.grainSize = other.grainSize
@@ -154,6 +229,7 @@ public struct EditSettings: Equatable {
         if groups.contains(.geometry) {
             r.quarterTurns = other.quarterTurns; r.flipped = other.flipped
             r.straighten = other.straighten; r.crop = other.crop
+            r.distortion = other.distortion; r.corners = other.corners; r.shape = other.shape
         }
         return r
     }
@@ -167,12 +243,26 @@ public struct EditSettings: Equatable {
         crop = clockwise
             ? CropRect(x: 1 - c.y - c.height, y: c.x, width: c.height, height: c.width)
             : CropRect(x: c.y, y: 1 - c.x - c.width, width: c.height, height: c.width)
+        let d = distortion
+        distortion.horizontal = clockwise ? -d.vertical : d.vertical
+        distortion.vertical = clockwise ? d.horizontal : -d.horizontal
+        distortion.stretch = -d.stretch
+        if let k = corners?.points {
+            let p = k.map { clockwise ? CurvePoint(1 - $0.y, $0.x) : CurvePoint($0.y, 1 - $0.x) }
+            corners!.points = clockwise ? [p[3], p[0], p[1], p[2]] : [p[1], p[2], p[3], p[0]]
+        }
     }
 
     public mutating func flip() {
         flipped.toggle()
         straighten = -straighten
         crop.x = 1 - crop.x - crop.width
+        distortion.horizontal = -distortion.horizontal
+        distortion.swirl = -distortion.swirl
+        if let k = corners?.points {
+            let p = k.map { CurvePoint(1 - $0.x, $0.y) }
+            corners!.points = [p[1], p[0], p[3], p[2]]
+        }
     }
 }
 
@@ -181,6 +271,7 @@ extension EditSettings: Codable {
         case exposure, contrast, highlights, shadows, whites, blacks, curves, whiteBalance
         case vibrance, saturation, bands, clarity, vignette, grainAmount, grainSize, grainRoughness
         case sharpening, noiseReduction, quarterTurns, flipped, straighten, crop
+        case grade, masks, blurs, distortion, corners, shape
     }
 
     /// Missing values fall back to their defaults, so files saved by an older
@@ -205,5 +296,8 @@ extension EditSettings: Codable {
         try get(.sharpening, &sharpening); try get(.noiseReduction, &noiseReduction)
         try get(.quarterTurns, &quarterTurns); try get(.flipped, &flipped)
         try get(.straighten, &straighten); try get(.crop, &crop)
+        try get(.grade, &grade); try get(.masks, &masks); try get(.blurs, &blurs)
+        try get(.distortion, &distortion); try get(.shape, &shape)
+        corners = try c.decodeIfPresent(CornerCrop.self, forKey: .corners)
     }
 }

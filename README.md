@@ -17,30 +17,49 @@ This needs only Apple's Command Line Tools. There is nothing else to install.
 - Tone curves for RGB, red, green and blue
 - White balance, with a picker for neutral areas
 - Vibrance, saturation, and a color mixer for eight color ranges
+- Color wheels for shadows, midtones and highlights
+- Masks: subject (found on your Mac), brush, linear, radial, brightness range and color range, each with its own adjustments
+- Blurs: radial, tilt-shift, background, motion, spin, zoom and whole photo
 - Clarity, vignette, grain, sharpening, noise reduction
-- Crop, straighten, rotate, flip
-- Brightness and color histograms, before/after, zoom, undo and redo
+- Crop to preset or custom proportions, or drag four corners separately; straighten, rotate, flip
+- Distortion (tilt, stretch, pinch or bulge, swirl) and crop shapes such as oval and arch
+- Grids, rulers and guide lines over the photo, which never appear in exports
+- Smooth zoom with a slider, pinch, or ⌘-scroll
+- Brightness and color histograms, before/after, undo and redo
 - Keeps a list of photos in progress, saves edits as you work, and reopens the last photo
 - Copy and paste edits between photos, and save them as presets
 - Export to JPEG, 10-bit HEIC, 16-bit PNG or 16-bit TIFF, with an optional border or polaroid-style frame
+- Add a watermark, the camera settings used for the shot, or both to an export, with or without a frame, in any font on the Mac
+- Light and dark looks that follow the Mac's appearance setting
 
 ## Shortcuts
 
 | Action | Keys |
 | --- | --- |
+| Undo / Redo | ⌘Z / ⇧⌘Z |
+| Copy / Paste edits | ⌘C / ⌘V |
+| Choose which edits to copy | ⌥⌘C |
 | Open / Export | ⌘O / ⌘E |
 | Save progress now | ⌘S |
+| Save as preset | ⇧⌘P |
+| Stop using the current tool | Esc |
+| Edit, Crop, Masks, Blur | E, C, M, B |
+| Duplicate / delete a mask or blur | ⌘D / ⌫ |
+| Show the mask in red | O |
+| Brush size | [ and ] |
+| Move around while painting | Hold Space |
 | Zoom in / out | ⌘+ / ⌘− |
 | Fit / actual size | ⌘0 / ⌘1 |
-| Copy / Paste edits | ⇧⌘C / ⇧⌘V |
-| Choose which edits to copy | ⌥⌘C |
-| Save as preset | ⇧⌘P |
-| Undo / Redo | ⌘Z / ⇧⌘Z |
-| Crop | ⌘K |
+| Zoom at the pointer | ⌘-scroll or pinch |
+| Zoom to a spot | Double-click the photo |
+| Grid / Rulers | G / R |
 | Rotate | ⌘[ and ⌘] |
 | Before / after | \ |
-| Zoom to a spot | Double-click the photo |
+| Show or hide the photo list | ⌃⌘S |
 | Reset one setting | Double-click it |
+| Reset all edits | ⇧⌘R |
+
+In a text field, ⌘Z, ⌘X, ⌘C, ⌘V and ⌘A work on the text as usual.
 
 ## Where things are saved
 
@@ -55,7 +74,7 @@ Edits run in 16-bit floating point. Rounding to 8 bits happens once, at the very
 ## How the code is laid out
 
 - `Sources/PhotoCore`: the image engine, with no interface code. Core Image runs it on the GPU.
-  - `PhotoSource` decodes files. `Pipeline` applies edits in a fixed order. `Kernels` holds the GPU code.
+  - `PhotoSource` decodes files. `Pipeline` applies edits in a fixed order. `GeometryMap` says where each spot of the finished picture comes from, for both drawing and handles. `Kernels` holds the GPU code.
 - `Sources/TreeHouse`: the window and controls (SwiftUI)
 - `Sources/CoreCheck`: engine tests. Run `./check.sh`, or `./check.sh photo.RW2` to test a real file too.
 - `TREEHOUSE_DATA=/tmp/data "Tree House.app/Contents/MacOS/TreeHouse" --ui-check a.jpg b.jpg folder` clicks through the real window and saves pictures of it. Use copies of photos, because it edits them.
