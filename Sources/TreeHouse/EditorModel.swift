@@ -4,7 +4,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Tool { case none, crop, whiteBalance }
-enum ZoomLevel: CGFloat, CaseIterable { case fit = 0, full = 1, double = 2 }
+enum ZoomLevel: Equatable {
+    case fit
+    /// Screen pixels per photo pixel; 1 is 100%.
+    case scale(CGFloat)
+    static let full = ZoomLevel.scale(1)
+    static let steps: [CGFloat] = [0.05, 0.1, 0.17, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.5, 2, 3, 4, 6, 8]
+}
 
 /// State of the one photo being edited, shared by every part of the window.
 @MainActor
@@ -18,6 +24,11 @@ final class EditorModel: ObservableObject {
     @Published private(set) var rendered: RenderedView?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+
+    // Photos in progress
+    @Published private(set) var entries: [LibraryEntry] = []
+    @Published private(set) var currentID: UUID?
+    @Published private(set) var thumbnails: [UUID: NSImage] = [:]
 
     // View
     @Published var showOriginal = false { didSet { requestRender() } }
@@ -42,11 +53,16 @@ final class EditorModel: ObservableObject {
     private let renderQueue = DispatchQueue(label: "render", qos: .userInteractive)
     private let editStore = EditStore()
     private let presetStore = PresetStore()
+    private let library = LibraryStore()
+    /// Undo steps of the other photos, kept until the app quits.
+    private var history: [UUID: (undo: [EditSettings], redo: [EditSettings])] = [:]
+    private var thumbnailDue = false
     /// The app's checks swap in a private one, so they never touch your clipboard.
     var clipboard = NSPasteboard.general { didSet { refreshPaste() } }
-    private static let pasteType = NSPasteboard.PasteboardType("local.safelight.edits")
+    private static let pasteType = NSPasteboard.PasteboardType("local.treehouse.edits")
 
-    private var viewSize = CGSize.zero, pixelScale: CGFloat = 2
+    private var viewSize = CGSize.zero
+    private(set) var pixelScale: CGFloat = 2
     private var rendering = false, renderAgain = false
     private var loadID = UUID()
     private var restoring = false
@@ -57,6 +73,8 @@ final class EditorModel: ObservableObject {
     init() {
         reloadPresets()
         refreshPaste()
+        entries = library.load()
+        for e in entries { thumbnails[e.id] = NSImage(contentsOf: library.thumbnail(e.id)) }
     }
 
     // MARK: Opening
@@ -66,22 +84,52 @@ final class EditorModel: ObservableObject {
     func openPanel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.photoTypes
-        panel.message = "Choose a photo to edit"
-        if panel.runModal() == .OK, let url = panel.url { open(url) }
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose one or more photos to edit"
+        if panel.runModal() == .OK { add(panel.urls) }
     }
 
-    func open(_ url: URL) {
+    /// Adds photos to the list and opens the first one.
+    func add(_ urls: [URL]) {
+        guard let first = urls.first else { return }
+        for url in urls.dropFirst().reversed() where entry(for: url) == nil {
+            entries.insert(LibraryEntry(url: url), at: 0)
+        }
+        open(first)
+    }
+
+    /// Opens the photo from last time, so work continues where it stopped.
+    func reopenLast() {
+        guard source == nil, !isLoading, let last = entries.max(by: { $0.lastOpened < $1.lastOpened }), let url = last.locate() else { return }
+        open(url, id: last.id)
+    }
+
+    func open(_ entry: LibraryEntry) {
+        guard entry.id != currentID || source == nil else { return }
+        guard let url = entry.locate() else {
+            errorMessage = "“\(entry.name)” can’t be found. It may have been deleted, or its drive may not be connected. Your edits are still saved."
+            return
+        }
+        open(url, id: entry.id)
+    }
+
+    private func entry(for url: URL) -> LibraryEntry? {
+        let path = url.standardizedFileURL.path
+        return entries.first { $0.path == path }
+    }
+
+    func open(_ url: URL, id entryID: UUID? = nil) {
         commit()
         let id = UUID()
         loadID = id
         isLoading = true
         Task.detached(priority: .userInitiated) {
             let result = Result { try PhotoSource(url: url) }
-            await self.finishOpening(result, id: id)
+            await self.finishOpening(result, entryID: entryID, id: id)
         }
     }
 
-    private func finishOpening(_ result: Result<PhotoSource, Error>, id: UUID) {
+    private func finishOpening(_ result: Result<PhotoSource, Error>, entryID: UUID?, id: UUID) {
         guard id == loadID else { return } // a newer photo was opened meanwhile
         isLoading = false
         switch result {
@@ -89,17 +137,72 @@ final class EditorModel: ObservableObject {
             errorMessage = error.localizedDescription
         case .success(let photo):
             commit() // edits made to the previous photo while this one loaded
-            var saved = EditSettings()
+            if let old = currentID { history[old] = (undoStack, redoStack) }
+
+            var item = entries.first { $0.id == entryID } ?? entry(for: photo.url) ?? LibraryEntry(url: photo.url)
+            var saved = item.settings ?? EditSettings()
             do { saved = try editStore.load(for: photo.url) ?? saved } catch {
-                errorMessage = "The saved edits for this photo could not be read, so it opens unedited. Making a change will replace them."
+                if item.settings == nil {
+                    errorMessage = "The saved edits for this photo could not be read, so it opens unedited. Making a change will replace them."
+                }
             }
+            item.path = photo.url.standardizedFileURL.path
+            item.bookmark = try? photo.url.bookmarkData()
+            item.lastOpened = Date()
+            item.settings = saved
+            if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i] = item } else { entries.insert(item, at: 0) }
+            currentID = item.id
+            saveLibrary()
+
             source = photo
             rendered = nil
             restoring = true; settings = saved; restoring = false
             committed = saved
-            undoStack = []; redoStack = []; updateUndoState()
+            let past = history[item.id]
+            undoStack = past?.undo ?? []; redoStack = past?.redo ?? []; updateUndoState()
             tool = .none; zoom = .fit; center = CGPoint(x: 0.5, y: 0.5); showOriginal = false; cropAspect = nil
+            thumbnailDue = true
             requestRender()
+        }
+    }
+
+    /// Takes a photo off the list. The photo and the edits saved beside it stay.
+    func remove(_ entry: LibraryEntry) {
+        if entry.id == currentID {
+            commit()
+            loadID = UUID(); isLoading = false
+            source = nil; currentID = nil; rendered = nil; tool = .none
+            restoring = true; settings = EditSettings(); restoring = false
+            committed = settings; undoStack = []; redoStack = []; updateUndoState()
+        }
+        entries.removeAll { $0.id == entry.id }
+        history[entry.id] = nil; thumbnails[entry.id] = nil
+        try? FileManager.default.removeItem(at: library.thumbnail(entry.id))
+        saveLibrary()
+    }
+
+    private func saveLibrary() {
+        do { try library.save(entries) }
+        catch { errorMessage = "Your list of photos could not be saved: \(error.localizedDescription)" }
+    }
+
+    /// Keeps the small picture in the list up to date with the edits.
+    private func updateThumbnail() {
+        guard thumbnailDue, !rendering, zoom == .fit, tool != .crop, !showOriginal, settings == committed,
+              let id = currentID, let image = rendered?.image else { return }
+        thumbnailDue = false
+        let k = min(160 / CGFloat(max(image.width, image.height)), 1)
+        let w = max(Int(CGFloat(image.width) * k), 1), h = max(Int(CGFloat(image.height) * k), 1)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let small = ctx.makeImage() else { return }
+        thumbnails[id] = NSImage(cgImage: small, size: NSSize(width: w, height: h))
+        let url = library.thumbnail(id)
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: url)
         }
     }
 
@@ -132,6 +235,17 @@ final class EditorModel: ObservableObject {
         guard let source else { return }
         do { try editStore.save(settings, for: source.url) }
         catch { errorMessage = "Your edits could not be saved: \(error.localizedDescription)" }
+        if let i = entries.firstIndex(where: { $0.id == currentID }) { entries[i].settings = settings; saveLibrary() }
+        thumbnailDue = true
+        updateThumbnail()
+    }
+
+    var hasUnsavedChange: Bool { source != nil && settings != committed }
+
+    /// Edits save by themselves; this is for peace of mind.
+    func saveNow() {
+        commit()
+        if source != nil { show("Saved. You can close Tree House and pick this up later.") }
     }
 
     func undo() {
@@ -261,6 +375,21 @@ final class EditorModel: ObservableObject {
     private var shownSettings: EditSettings {
         showOriginal ? EditSettings().applying(settings, groups: [.geometry], for: nil) : settings
     }
+    /// For the export window.
+    func framedPreview(_ frame: FrameOptions) async -> CGImage? {
+        guard let source else { return nil }
+        let settings = settings, space = displaySpace
+        return await withCheckedContinuation { done in
+            renderQueue.async { [renderer] in
+                done.resume(returning: renderer.framedPreview(source, settings: settings, frame: frame, longEdge: 900, display: space))
+            }
+        }
+    }
+
+    private var displaySpace: CGColorSpace? {
+        (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.screen?.colorSpace?.cgColorSpace
+    }
+
     var includeCrop: Bool { tool != .crop }
 
     /// Finished size in photo pixels.
@@ -271,10 +400,28 @@ final class EditorModel: ObservableObject {
 
     /// Screen pixels per photo pixel.
     var effectiveZoom: CGFloat {
+        if case .scale(let z) = zoom { return z }
+        return fitZoom
+    }
+
+    private var fitZoom: CGFloat {
         let o = outputSize
-        guard zoom == .fit, o.width > 0, o.height > 0 else { return max(zoom.rawValue, 0.01) }
-        let pad: CGFloat = tool == .crop ? 64 : 24
+        guard o.width > 0, o.height > 0 else { return 1 }
+        let pad: CGFloat = tool == .crop ? 72 : 48
         return max(min((viewSize.width - pad) * pixelScale / o.width, (viewSize.height - pad) * pixelScale / o.height, 2), 0.01)
+    }
+
+    func zoomIn() {
+        guard source != nil, tool != .crop, let next = ZoomLevel.steps.first(where: { $0 > effectiveZoom * 1.02 }) else { return }
+        zoom = .scale(next)
+        pan(from: center, by: .zero)
+    }
+
+    /// Steps out until the whole photo fits.
+    func zoomOut() {
+        guard source != nil, tool != .crop, zoom != .fit else { return }
+        if let next = ZoomLevel.steps.last(where: { $0 < effectiveZoom * 0.98 }), next > fitZoom { zoom = .scale(next) } else { zoom = .fit }
+        pan(from: center, by: .zero)
     }
 
     /// Where the whole photo sits in the canvas, in points. Larger than the canvas when zoomed in.
@@ -282,7 +429,8 @@ final class EditorModel: ObservableObject {
         let z = effectiveZoom / pixelScale
         let size = CGSize(width: outputSize.width * z, height: outputSize.height * z)
         func origin(_ view: CGFloat, _ photo: CGFloat, _ c: CGFloat) -> CGFloat {
-            photo <= view ? (view - photo) / 2 : min(max(view / 2 - photo * c, view - photo), 0)
+            let o = photo <= view ? (view - photo) / 2 : min(max(view / 2 - photo * c, view - photo), 0)
+            return (o * pixelScale).rounded() / pixelScale // sit exactly on screen pixels
         }
         return CGRect(x: origin(viewSize.width, size.width, center.x),
                       y: origin(viewSize.height, size.height, center.y), width: size.width, height: size.height)
@@ -324,23 +472,23 @@ final class EditorModel: ObservableObject {
     // MARK: Rendering
 
     /// Renders the newest state; requests made during a render collapse into one more.
-    private func requestRender() {
+    func requestRender() {
         guard !rendering else { renderAgain = true; return }
         guard let source, viewSize.width > 1, viewSize.height > 1 else { return }
         rendering = true
-        let settings = shownSettings, crop = includeCrop, zoom = effectiveZoom, r = photoRect
+        let settings = shownSettings, crop = includeCrop, zoom = effectiveZoom, r = photoRect, space = displaySpace
         let visible = r.intersection(CGRect(origin: .zero, size: viewSize))
         let region = CGRect(x: (visible.minX - r.minX) / r.width, y: (visible.minY - r.minY) / r.height,
                             width: visible.width / r.width, height: visible.height / r.height)
         renderQueue.async { [renderer] in
             let result = autoreleasepool {
-                renderer.view(source, settings: settings, zoom: zoom, region: region, includeCrop: crop)
+                renderer.view(source, settings: settings, zoom: zoom, region: region, includeCrop: crop, display: space)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.rendering = false
                     if source === self.source, let result { self.rendered = result }
-                    if self.renderAgain { self.renderAgain = false; self.requestRender() }
+                    if self.renderAgain { self.renderAgain = false; self.requestRender() } else { self.updateThumbnail() }
                 }
             }
         }

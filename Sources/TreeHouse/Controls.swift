@@ -1,7 +1,8 @@
 import PhotoCore
 import SwiftUI
 
-/// Labelled slider with a number you can type. Double-click the name to reset it.
+/// One setting: name, value and slider. Double-click anywhere on it to reset.
+/// Click the number to type a value.
 struct AdjustSlider: View {
     let name: String
     @Binding var value: Double
@@ -9,27 +10,60 @@ struct AdjustSlider: View {
     var neutral = 0.0
     var decimals = 0
     var track: [Color]?
+    @State private var typing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var changed: Bool { abs(value - neutral) > 1e-9 }
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 3) {
             HStack {
-                Text(name).foregroundStyle(value == neutral ? .secondary : .primary)
-                    .onTapGesture(count: 2) { value = neutral }
-                    .help("Double-click to reset")
+                Text(name).foregroundStyle(changed ? Theme.ink : Theme.muted)
                 Spacer()
-                TextField("", value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
-                          format: .number.precision(.fractionLength(decimals)).grouping(.never))
-                    .textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 52)
-                    .accessibilityLabel("\(name) value")
+                number
             }
-            .font(.system(size: 11.5))
-            if let track {
-                LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 3).clipShape(Capsule()).padding(.horizontal, 6)
-            }
-            Slider(value: Binding(get: { value }, set: { value = rounded($0) }), in: range)
-                .controlSize(.mini).labelsHidden().accessibilityLabel(name)
+            .font(Theme.font(13))
+            TrackSlider(value: Binding(get: { value }, set: { value = rounded($0) }), range: range, neutral: neutral, track: track, reset: reset)
+                .frame(height: 16)
+                .accessibilityRepresentation { Slider(value: $value, in: range) { Text(name) } }
+                .uiCheck(name)
         }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: reset)
+        .help("Double-click to reset")
+    }
+
+    private func reset() { typing = false; value = neutral }
+
+    @ViewBuilder private var number: some View {
+        if typing {
+            TextField("", text: $text).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 60)
+                .focused($focused)
+                .onSubmit(finish)
+                .onExitCommand { typing = false }
+                .onChange(of: focused) { if !focused { finish() } }
+                .onAppear { focused = true }
+                .accessibilityLabel("\(name) value")
+        } else {
+            Text(format(value)).monospacedDigit().foregroundStyle(changed ? Theme.accent : Theme.muted)
+                .frame(minWidth: 44, alignment: .trailing).contentShape(Rectangle())
+                .gesture(TapGesture(count: 2).onEnded(reset).exclusively(before: TapGesture().onEnded { text = format(value); typing = true }))
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func finish() {
+        guard typing else { return }
+        typing = false
+        if text != format(value), let v = Double(text.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")) {
+            value = rounded(min(max(v, range.lowerBound), range.upperBound))
+        }
+    }
+
+    private func format(_ v: Double) -> String {
+        let s = String(format: "%.\(decimals)f", v)
+        return s.hasPrefix("-") && Double(s) == 0 ? String(s.dropFirst()) : s
     }
 
     private func rounded(_ v: Double) -> Double {
@@ -38,70 +72,127 @@ struct AdjustSlider: View {
     }
 }
 
+/// A thin line with a round knob, filled from the neutral value.
+private struct TrackSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let neutral: Double
+    let track: [Color]?
+    let reset: () -> Void
+    @State private var grab: CGFloat?
+    private let knob: CGFloat = 13
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width - knob
+            let x = position(value) * w + knob / 2, zero = position(neutral) * w + knob / 2
+            ZStack(alignment: .leading) {
+                if let track {
+                    LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing).frame(height: 3).clipShape(Capsule())
+                } else {
+                    Capsule().fill(Theme.line).frame(height: 3)
+                    Capsule().fill(Theme.accent).frame(width: abs(x - zero), height: 3).offset(x: min(x, zero))
+                }
+                Circle().fill(.white).overlay { Circle().strokeBorder(Theme.accent, lineWidth: 1.5) }
+                    .frame(width: knob, height: knob).offset(x: x - knob / 2)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(TapGesture(count: 2).onEnded(reset).exclusively(before: SpatialTapGesture().onEnded { move(to: $0.location.x, w) }))
+            .simultaneousGesture(DragGesture(minimumDistance: 2)
+                .onChanged { g in
+                    // Grabbing the knob off-centre must not make it jump.
+                    if grab == nil { grab = abs(g.startLocation.x - x) <= knob ? g.startLocation.x - x : 0 }
+                    move(to: g.location.x - grab!, w)
+                }
+                .onEnded { _ in grab = nil })
+        }
+    }
+
+    private func position(_ v: Double) -> CGFloat {
+        CGFloat((min(max(v, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound))
+    }
+    private func move(to x: CGFloat, _ w: CGFloat) {
+        let t = Double(min(max((x - knob / 2) / max(w, 1), 0), 1))
+        value = range.lowerBound + t * (range.upperBound - range.lowerBound)
+    }
+}
+
 struct Panel<Content: View>: View {
     let title: String
-    var onReset: (() -> Void)?
+    let changed: Bool
+    let onReset: () -> Void
     @ViewBuilder var content: Content
     @State private var open: Bool
 
-    init(_ title: String, open: Bool = true, onReset: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title; self.onReset = onReset; self.content = content(); _open = State(initialValue: open)
+    init(_ title: String, open: Bool = true, changed: Bool, onReset: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.title = title; self.changed = changed; self.onReset = onReset
+        self.content = content(); _open = State(initialValue: open)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { open.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                            .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(.secondary)
-                        Text(title).font(.system(size: 12.5, weight: .semibold))
+                    HStack(spacing: 7) {
+                        Text(title).font(Theme.font(16, .medium))
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.muted)
                         Spacer()
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                if open, let onReset {
-                    Button("Reset", action: onReset).buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                .buttonStyle(.plain).uiCheck("panel " + title)
+                if changed {
+                    Button("Reset", action: onReset).buttonStyle(.plain).font(Theme.font(12)).foregroundStyle(Theme.accent)
                 }
             }
             if open { content }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        Divider()
+        .padding(.horizontal, 20).padding(.vertical, 13)
     }
 }
 
 struct HistogramView: View {
     let histogram: Histogram
+    @AppStorage("histogramShowsColor") private var showsColor = false
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             Canvas { ctx, size in
-                ctx.blendMode = .screen
-                for (bins, color) in [(histogram.red, Color(red: 0.9, green: 0.2, blue: 0.2)),
-                                      (histogram.green, Color(red: 0.2, green: 0.75, blue: 0.25)),
-                                      (histogram.blue, Color(red: 0.25, green: 0.4, blue: 1))] {
-                    var p = Path()
-                    p.move(to: CGPoint(x: 0, y: size.height))
-                    for (i, v) in bins.enumerated() {
-                        p.addLine(to: CGPoint(x: CGFloat(i) / 255 * size.width, y: size.height * (1 - CGFloat(v).squareRoot() * 0.96)))
+                if showsColor {
+                    ctx.blendMode = .multiply
+                    for (bins, color) in [(histogram.red, Color(red: 0.98, green: 0.62, blue: 0.58)),
+                                          (histogram.green, Color(red: 0.62, green: 0.86, blue: 0.64)),
+                                          (histogram.blue, Color(red: 0.6, green: 0.73, blue: 0.98))] {
+                        ctx.fill(shape(bins, size), with: .color(color))
                     }
-                    p.addLine(to: CGPoint(x: size.width, y: size.height))
-                    ctx.fill(p, with: .color(color))
+                } else {
+                    ctx.fill(shape(histogram.brightness, size), with: .color(Theme.accent.opacity(0.75)))
                 }
             }
             .frame(height: 84)
-            .background(Color(white: 0.07))
+            .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+            .accessibilityLabel(showsColor ? "Color histogram" : "Brightness histogram")
             HStack {
                 Text("Black \(percent(histogram.clippedShadows))")
                 Spacer()
                 Text("Blown out \(percent(histogram.clippedHighlights))")
             }
-            .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+            .font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.muted)
             .help("Share of the photo with no detail left in the darkest or brightest tones")
+            Choices(options: [("Brightness", false), ("Color", true)], selection: $showsColor)
         }
-        .accessibilityLabel("Histogram")
+    }
+
+    private func shape(_ bins: [Float], _ size: CGSize) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: size.height))
+        for (i, v) in bins.enumerated() {
+            p.addLine(to: CGPoint(x: CGFloat(i) / 255 * size.width, y: size.height * (1 - CGFloat(v).squareRoot() * 0.96)))
+        }
+        p.addLine(to: CGPoint(x: size.width, y: size.height))
+        return p
     }
 
     private func percent(_ v: Double) -> String { v > 0 && v < 0.001 ? "<0.1%" : String(format: "%.1f%%", v * 100) }
@@ -121,8 +212,8 @@ struct CurveEditor: View {
             switch self { case .rgb: return \.rgb; case .red: return \.red; case .green: return \.green; case .blue: return \.blue }
         }
         var color: Color {
-            switch self { case .rgb: return .white; case .red: return Color(red: 1, green: 0.4, blue: 0.4)
-            case .green: return Color(red: 0.4, green: 0.9, blue: 0.45); case .blue: return Color(red: 0.45, green: 0.6, blue: 1) }
+            switch self { case .rgb: return Theme.ink; case .red: return Color(red: 0.8, green: 0.25, blue: 0.22)
+            case .green: return Color(red: 0.2, green: 0.6, blue: 0.3); case .blue: return Color(red: 0.2, green: 0.4, blue: 0.85) }
         }
     }
 
@@ -132,8 +223,7 @@ struct CurveEditor: View {
     }
 
     var body: some View {
-        Picker("Channel", selection: $channel) { ForEach(Channel.allCases) { Text($0.rawValue).tag($0) } }
-            .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+        Choices(options: Channel.allCases.map { ($0.rawValue, $0) }, selection: $channel)
         GeometryReader { geo in
             let size = geo.size
             Canvas { ctx, size in draw(ctx, size) }
@@ -142,7 +232,8 @@ struct CurveEditor: View {
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { drag($0, size) }.onEnded { _ in dragging = nil })
         }
         .aspectRatio(1, contentMode: .fit)
-        .background(Color(white: 0.07))
+        .overlay { Rectangle().strokeBorder(Theme.line) }
+        .uiCheck("curve")
         .help("Click to add a point, drag to shape, double-click a point to remove it")
         .accessibilityLabel("Tone curve")
     }
@@ -151,14 +242,13 @@ struct CurveEditor: View {
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
         if let h = histogram {
-            let bins = channel == .red ? h.red : channel == .green ? h.green : channel == .blue ? h.blue
-                : zip(h.red, zip(h.green, h.blue)).map { ($0 + $1.0 + $1.1) / 3 }
+            let bins = channel == .red ? h.red : channel == .green ? h.green : channel == .blue ? h.blue : h.brightness
             var p = Path(); p.move(to: CGPoint(x: 0, y: size.height))
             for (i, v) in bins.enumerated() {
                 p.addLine(to: CGPoint(x: CGFloat(i) / 255 * size.width, y: size.height * (1 - CGFloat(v).squareRoot() * 0.8)))
             }
             p.addLine(to: CGPoint(x: size.width, y: size.height))
-            ctx.fill(p, with: .color(.white.opacity(0.09)))
+            ctx.fill(p, with: .color(Theme.wash))
         }
         var grid = Path()
         for i in 1...3 {
@@ -167,7 +257,7 @@ struct CurveEditor: View {
             grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y))
         }
         grid.move(to: CGPoint(x: 0, y: size.height)); grid.addLine(to: CGPoint(x: size.width, y: 0))
-        ctx.stroke(grid, with: .color(.white.opacity(0.12)), lineWidth: 0.5)
+        ctx.stroke(grid, with: .color(Theme.line), lineWidth: 0.5)
 
         for c in Channel.allCases where c == channel || curves[keyPath: c.path] != ToneCurves.identity {
             let m = CurveMath(curves[keyPath: c.path])

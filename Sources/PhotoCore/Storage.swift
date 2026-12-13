@@ -7,16 +7,20 @@ private func encoder() -> JSONEncoder {
     return e
 }
 
-public let appSupportFolder: URL = FileManager.default
-    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Safelight")
+/// Set by the app's own checks to keep test data away from the real library.
+private let testFolder = ProcessInfo.processInfo.environment["TREEHOUSE_DATA"].map { URL(fileURLWithPath: $0) }
+public let appSupportFolder: URL = testFolder ?? FileManager.default
+    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tree House")
 
-/// Saves each photo's edits in a small file beside it ("P1000123.RW2.safelight.json").
+/// Saves each photo's edits in a small file beside it ("P1000123.RW2.treehouse.json").
 /// If that folder is read-only, such as a locked card, edits go to the app's own folder.
 public struct EditStore {
     let fallback: URL
     public init(fallback: URL = appSupportFolder.appendingPathComponent("Edits")) { self.fallback = fallback }
 
-    public func sidecar(for photo: URL) -> URL { photo.appendingPathExtension("safelight.json") }
+    public func sidecar(for photo: URL) -> URL { photo.appendingPathExtension("treehouse.json") }
+    /// Name used by the first version of the app.
+    func oldSidecar(for photo: URL) -> URL { photo.appendingPathExtension("safelight.json") }
 
     func fallbackFile(for photo: URL) -> URL {
         let hash = SHA256.hash(data: Data(photo.standardizedFileURL.path.utf8)).prefix(12)
@@ -26,7 +30,7 @@ public struct EditStore {
     /// Returns nil when the photo has no saved edits; throws if they exist but cannot be read.
     public func load(for photo: URL) throws -> EditSettings? {
         // Both can exist if the folder changed between writable and read-only; the newest wins.
-        let files = [sidecar(for: photo), fallbackFile(for: photo)].compactMap { file -> (URL, Date)? in
+        let files = [sidecar(for: photo), oldSidecar(for: photo), fallbackFile(for: photo)].compactMap { file -> (URL, Date)? in
             guard let a = try? FileManager.default.attributesOfItem(atPath: file.path),
                   let date = a[.modificationDate] as? Date else { return nil }
             return (file, date)
@@ -90,6 +94,7 @@ public struct PresetStore {
     }
 
     public func delete(_ p: Preset) throws {
-        try FileManager.default.trashItem(at: file(p), resultingItemURL: nil)
+        if testFolder != nil { try FileManager.default.removeItem(at: file(p)) }
+        else { try FileManager.default.trashItem(at: file(p), resultingItemURL: nil) }
     }
 }

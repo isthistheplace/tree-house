@@ -34,6 +34,8 @@ public final class PhotoSource {
     public let fullSize: CGSize
     public let properties: [CFString: Any]
 
+    /// Exact black-and-white range of the file: 8 for JPEG, more for RAW and 16-bit files.
+    public let bitDepth: Int
     private let bitmap: CIImage?
     private let raw: CIRAWFilter?
     private let rawLock = NSLock()
@@ -43,6 +45,8 @@ public final class PhotoSource {
         let type = UTType(filenameExtension: url.pathExtension)
         let src = CGImageSourceCreateWithURL(url as CFURL, nil)
         properties = src.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
+
+        bitDepth = properties[kCGImagePropertyDepth] as? Int ?? 8
 
         if type?.conforms(to: .rawImage) == true {
             guard let filter = CIRAWFilter(imageURL: url), let image = filter.outputImage,
@@ -84,11 +88,16 @@ public final class PhotoSource {
             return raw.outputImage?.atOrigin()
         }
         guard let bitmap else { return nil }
-        if scale >= 1 { return bitmap }
-        let w = (fullSize.width * scale).rounded(), h = (fullSize.height * scale).rounded()
-        return bitmap.clampedToExtent()
-            .applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": scale, "inputAspectRatio": 1.0])
-            .cropped(to: CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)))
+        var out = bitmap
+        if scale < 1 {
+            let w = (fullSize.width * scale).rounded(), h = (fullSize.height * scale).rounded()
+            out = bitmap.clampedToExtent()
+                .applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": scale, "inputAspectRatio": 1.0])
+                .cropped(to: CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)))
+        }
+        guard bitDepth <= 8 else { return out }
+        let smooth = out.clampedToExtent().applyingGaussianBlur(sigma: max(12 * Double(scale), 2)).cropped(to: out.extent)
+        return Kernels.smoothSteps.apply(extent: out.extent, arguments: [out, smooth])
     }
 
     /// White balance and exposure for files that are not RAW.
@@ -104,8 +113,29 @@ public final class PhotoSource {
         if settings.exposure != 0 {
             out = out.applyingFilter("CIExposureAdjust", parameters: ["inputEV": settings.exposure])
         }
-        return out
+        let white = brightest(settings)
+        return white > 1.001 ? Kernels.rolloff.apply(extent: image.extent, arguments: [out, white])! : out
     }
+
+    /// The highest channel value that pure white reaches after white balance and exposure.
+    private func brightest(_ settings: EditSettings) -> Double {
+        var top = 1.0
+        if let wb = settings.whiteBalance {
+            if let last = lastWhite, last.0 == wb { top = last.1 } else {
+                let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    .applyingFilter("CITemperatureAndTint", parameters: [
+                        "inputNeutral": CIVector(x: wb.temperature, y: wb.tint), "inputTargetNeutral": CIVector(x: 6500, y: 0)])
+                var px = [Float](repeating: 0, count: 4)
+                Self.probe.render(white, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                  format: .RGBAf, colorSpace: Pipeline.workingSpace)
+                top = Double(max(px[0], px[1], px[2]))
+                lastWhite = (wb, top)
+            }
+        }
+        return top * pow(2, settings.exposure)
+    }
+    private var lastWhite: (WhiteBalance, Double)?
+    private static let probe = CIContext(options: [.workingColorSpace: Pipeline.workingSpace, .workingFormat: CIFormat.RGBAh.rawValue])
 }
 
 extension CIImage {

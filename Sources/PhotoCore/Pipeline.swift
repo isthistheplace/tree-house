@@ -77,6 +77,11 @@ public enum Pipeline {
         return out
     }
 
+    /// Last step before rounding to `bits` per channel.
+    static func dithered(_ image: CIImage, bits: Int) -> CIImage {
+        Kernels.dither.apply(extent: image.extent, arguments: [image, Double((1 << bits) - 1)])!
+    }
+
     /// Rotation, flip, straighten and crop. Straightening zooms in just enough
     /// to keep the frame filled, so no empty corners can appear.
     static func geometry(_ image: CIImage, settings s: EditSettings, includeCrop: Bool) -> CIImage {

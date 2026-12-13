@@ -9,6 +9,9 @@ enum Kernels {
     static let tone = load("toneAdjust")
     static let color = load("colorAdjust")
     static let finish = load("finishAdjust")
+    static let rolloff = load("highlightRolloff")
+    static let smoothSteps = load("smoothSteps")
+    static let dither = load("ditherOutput")
 
     private static let all: [CIKernel] = {
         do { return try CIKernel.kernels(withMetalString: source) }
@@ -28,6 +31,14 @@ enum Kernels {
 
     static float3 enc(float3 c) { return sign(c) * pow(abs(c), float3(1.0 / 2.2)); }
     static float3 dec(float3 c) { return sign(c) * pow(abs(c), float3(2.2)); }
+    static float3 srgbEnc(float3 c) {
+        float3 a = abs(c);
+        return sign(c) * select(1.055 * pow(a, float3(1.0 / 2.4)) - 0.055, a * 12.92, a <= 0.0031308);
+    }
+    static float3 srgbDec(float3 c) {
+        float3 a = abs(c);
+        return sign(c) * select(pow((a + 0.055) / 1.055, float3(2.4)), a / 12.92, a <= 0.04045);
+    }
     static float luma(float3 c) { return dot(c, float3(0.2290, 0.6917, 0.0793)); }
 
     [[ stitchable ]] float4 toneMask(coreimage::sample_t s) {
@@ -68,6 +79,26 @@ enum Kernels {
         return float4(dec(g + d), s.a);
     }
 
+    // Brightening would clip channels one by one, turning bright areas into flat
+    // patches of color. Instead, ease everything above mid-bright so that the
+    // brightest possible value lands on 1, keeping the ratio between channels.
+    [[ stitchable ]] float4 highlightRolloff(coreimage::sample_t s, float brightest) {
+        const float knee = 0.5;
+        float top = max(s.r, max(s.g, s.b));
+        if (top <= knee || brightest <= 1.0) return s;
+        float t = (top - knee) / (1.0 - knee), m = (brightest - knee) / (1.0 - knee);
+        float eased = knee + (1.0 - knee) * t * (1.0 + t / (m * m)) / (1.0 + t);
+        return float4(s.rgb * (eased / top), s.a);
+    }
+
+    // 8-bit photos store smooth gradients as visible steps. Where a pixel is within
+    // about one step of its surroundings, use the smooth value; leave real detail alone.
+    [[ stitchable ]] float4 smoothSteps(coreimage::sample_t s, coreimage::sample_t blurred) {
+        float3 a = srgbEnc(s.rgb), b = srgbEnc(blurred.rgb), d = abs(a - b) * 255.0;
+        float keep = smoothstep(0.75, 1.5, max(d.r, max(d.g, d.b)));
+        return float4(srgbDec(mix(b, a, keep)), s.a);
+    }
+
     static float3 toHSV(float3 c) {
         float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
         float h = 0.0;
@@ -81,6 +112,13 @@ enum Kernels {
     static float3 fromHSV(float3 c) {
         float3 p = abs(fract(float3(c.x / 360.0) + float3(1.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0);
         return c.z * mix(float3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+    }
+
+    // Approaches `most` gradually instead of stopping dead, so strong colors keep their shading.
+    static float limited(float amount, float most) {
+        if (amount <= 1.0) return amount;
+        float room = max(most - 1.0, 1e-4);
+        return 1.0 + room * (1.0 - exp(-(amount - 1.0) / room));
     }
 
     // hA/hB hold the hue shifts of bands 0-3/4-7, and so on for saturation and luminance.
@@ -103,21 +141,29 @@ enum Kernels {
                 dl = mix(ls[i], ls[i + 1], t);
             }
         }
-        // Greys have no reliable hue, so fade the mixer out near neutral.
-        float chroma = smoothstep(0.02, 0.25, hsv.y);
+        // Greys and near-blacks have no reliable hue: boosting them only turns noise
+        // into color blotches, so fade color changes out there.
+        float depth = hsv.y * hsv.z;
+        float chroma = smoothstep(0.02, 0.25, hsv.y) * smoothstep(0.01, 0.06, depth);
         if (dh != 0.0) {
             float3 turned = fromHSV(float3(fmod(hsv.x + dh * 30.0 * chroma + 360.0, 360.0), hsv.yz));
             float lt = luma(turned);
             g = lt > 1e-4 ? turned * (luma(g) / lt) : turned;
         }
+        if (dl != 0.0) {
+            float top = max(max(g.r, max(g.g, g.b)), 1e-4);
+            g *= limited(exp2(dl * 0.6 * chroma), 1.0 / top);
+        }
         float y = luma(g);
         // Vibrance favours muted colors and goes easier on skin tones.
         float skin = 1.0 - 0.5 * smoothstep(0.0, 1.0, 1.0 - min(abs(hsv.x - 25.0), 25.0) / 25.0);
-        float vib = vibrance >= 0.0 ? vibrance * pow(1.0 - hsv.y, 1.5) * skin
+        float vib = vibrance >= 0.0 ? vibrance * pow(1.0 - hsv.y, 1.5) * skin * smoothstep(0.0, 0.12, hsv.z)
                                     : vibrance * 0.8 * (1.0 - 0.5 * hsv.y);
         float amount = (1.0 + saturation) * (1.0 + vib) * max(1.0 + ds * chroma, 0.0);
-        g = y + (g - y) * amount;
-        g *= exp2(dl * 0.6 * chroma);
+        // How far this color can be pushed before a channel hits 0 or 1.
+        float room = min((1.0 - y) / max(max(g.r, max(g.g, g.b)) - y, 1e-4),
+                         y / max(y - min(g.r, min(g.g, g.b)), 1e-4));
+        g = y + (g - y) * limited(amount, room);
         return float4(dec(clamp(g, 0.0, 1.0)), s.a);
     }
 
@@ -155,6 +201,17 @@ enum Kernels {
             g += n * visible * grain.x * 0.16 * (0.25 + 3.0 * v * (1.0 - v));
         }
         return float4(dec(clamp(g, 0.0, 1.0)), s.a);
+    }
+
+    // Rounding to 8 or 10 bits turns soft gradients into bands. Adding less than one
+    // step of noise first makes the rounding average out to the true color.
+    [[ stitchable ]] float4 ditherOutput(coreimage::sample_t s, float steps, coreimage::destination dest) {
+        int2 p = int2(floor(dest.coord()));
+        float3 n = 0.5 * float3(cell(p, 11u) + cell(p, 12u), cell(p, 13u) + cell(p, 14u), cell(p, 15u) + cell(p, 16u));
+        float3 g = clamp(srgbEnc(s.rgb), 0.0, 1.0);
+        // Pure black and pure white stay pure.
+        float3 room = min(min(g, 1.0 - g) * steps, 1.0);
+        return float4(srgbDec(g + n * room / steps), s.a);
     }
     """
 }

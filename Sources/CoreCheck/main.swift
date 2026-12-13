@@ -12,7 +12,7 @@ func check(_ ok: Bool, _ name: String, _ detail: String = "") {
     print(ok ? "  ok   \(name)" : "  FAIL \(name) \(detail)")
     if !ok { failures += 1 }
 }
-let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("safelight-check-\(UUID().uuidString)")
+let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("treehouse-check-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: tmp) }
 
@@ -190,6 +190,94 @@ let replaced = (try? Exporter.export(flat, settings: EditSettings(), options: Ex
 let after = try Data(contentsOf: flat.url)
 check(!replaced && before == after, "export refuses to replace the original")
 
+print("Frames")
+for (style, color) in [(FrameOptions.Style.border, FrameOptions.Paper.white), (.polaroid, .cream), (.border, .black)] {
+    var o = ExportOptions(); o.format = .png; o.longEdge = 500
+    o.frame.style = style; o.frame.paper = color; o.frame.width = 10; o.frame.caption = "Summer 2026"
+    let url = tmp.appendingPathComponent("frame.png")
+    let shot = try PhotoSource(url: makePhoto("red.png", 600, 400) { _, _ in (0.8, 0.1, 0.1) })
+    try Exporter.export(shot, settings: EditSettings(), options: o, to: url, context: renderer.context)
+    let p = try PhotoSource(url: url), px = pixels(p, EditSettings())
+    let edge = px.at(2, 2), mid = px.at(px.w / 2, px.h / 3)
+    let want = o.frame.paper.rgb
+    check(abs(max(px.w, px.h) - 500) <= 2 && near(edge.0, want.0) && near(edge.2, want.2) && mid.0 > 0.7 && mid.1 < 0.2, "\(style.rawValue) frame, \(color.rawValue)", "\(px.w)x\(px.h) \(edge) \(mid)")
+    // Photo rows in the middle column: the frame is even for borders and deeper below for polaroids.
+    let reds = (0..<px.h).filter { px.at(20 + px.w / 10, $0).1 < 0.2 && px.at(20 + px.w / 10, $0).0 > 0.7 }
+    let above = reds.first!, below = px.h - 1 - reds.last!
+    check(style == .border ? abs(above - below) <= 1 : below > above * 3, "\(style.rawValue) margins", "\(above) \(below)")
+    let ink = (reds.last! + 2..<px.h).contains { y in (0..<px.w).contains { abs(px.at($0, y).1 - want.1) > 0.3 } }
+    check(ink == (style == .polaroid), "caption appears only on the polaroid")
+}
+
+print("Smooth color")
+/// A dark, slightly colored gradient saved with 16 bits, like the shadows of a RAW file.
+func gradient16(_ name: String, _ w: Int, _ h: Int, _ lo: Double, _ hi: Double) throws -> URL {
+    var d = [UInt16](repeating: .max, count: w * h * 4)
+    for y in 0..<h { for x in 0..<w {
+        let v = lo + (hi - lo) * Double(x) / Double(w - 1), i = (y * w + x) * 4
+        d[i] = UInt16(v * 65535); d[i + 1] = UInt16(v * 0.96 * 65535); d[i + 2] = UInt16(v * 1.05 * 65535)
+    } }
+    let cg = CGImage(width: w, height: h, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: w * 8, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+                     provider: CGDataProvider(data: d.withUnsafeBytes { Data($0) } as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    let url = tmp.appendingPathComponent(name)
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, cg, nil); CGImageDestinationFinalize(dest)
+    return url
+}
+/// Largest gap, in 8-bit steps, between a gradient and its ideal after averaging small blocks (as the eye does).
+func worstStep(_ p: Pixels, _ ideal: Pixels) -> Double {
+    var worst = 0.0
+    for c in 0..<3 { for bx in stride(from: 32, to: p.w - 48, by: 16) {
+        var a = 0.0, b = 0.0
+        for y in 0..<p.h { for x in bx..<bx + 16 { a += Double(p.d[(y * p.w + x) * 4 + c]); b += Double(ideal.d[(y * p.w + x) * 4 + c]) } }
+        worst = max(worst, abs(a - b) / Double(16 * p.h) * 255)
+    } }
+    return worst
+}
+func asPixels(_ cg: CGImage) -> Pixels {
+    let i = CIImage(cgImage: cg)
+    var d = [Float](repeating: 0, count: cg.width * cg.height * 4)
+    renderer.context.render(i, toBitmap: &d, rowBytes: cg.width * 16, bounds: i.extent, format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    return Pixels(w: cg.width, h: cg.height, d: d)
+}
+let dark = try PhotoSource(url: gradient16("dark.png", 1024, 64, 0.03, 0.09))
+let moody = edit { $0.contrast = 20; $0.shadows = 25; $0.vibrance = 30; $0.clarity = 10; $0.curves.rgb = [CurvePoint(0, 0.01), CurvePoint(0.3, 0.28), CurvePoint(1, 1)] }
+let ideal = pixels(dark, moody)
+let idealRow = (0..<1024).map { ideal.at($0, 32).1 }
+check(Set(idealRow.map { Int($0 * 60000) }).count > 600, "edits keep far more than 8 bits of precision", "\(Set(idealRow.map { Int($0 * 60000) }).count)")
+let screen = asPixels(renderer.view(dark, settings: moody, zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGColorSpace(name: CGColorSpace.sRGB)!)!.image)
+check(worstStep(screen, ideal) < 0.2, "preview gradient has no bands", "\(worstStep(screen, ideal))")
+let monitor = CGColorSpace(name: CGColorSpace.adobeRGB1998)!
+check(renderer.view(dark, settings: moody, zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1), display: monitor)!.image.colorSpace == monitor, "preview renders straight into the screen's colors")
+for f in ExportOptions.Format.allCases {
+    var o = ExportOptions(); o.format = f
+    let url = tmp.appendingPathComponent("smooth.\(f.fileExtension)")
+    try Exporter.export(dark, settings: moody, options: o, to: url, context: renderer.context)
+    let src = CGImageSourceCreateWithURL(url as CFURL, nil)!
+    let depth = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])?[kCGImagePropertyDepth] as? Int ?? 0
+    let saved = asPixels(CGImageSourceCreateImageAtIndex(src, 0, nil)!)
+    let w = worstStep(saved, ideal)
+    // JPEG's own color math adds a small even offset, so also check that the dithering survived compression.
+    let grainy = stride(from: 64, to: 960, by: 64).allSatisfy { x in Set((x..<x + 8).flatMap { i in (8..<16).map { saved.at(i, $0).1 } }).count > 1 }
+    check(w < (f == .jpeg ? 0.6 : 0.3) && grainy && depth >= (f == .jpeg ? 8 : f == .heic ? 10 : 16), "\(f.rawValue) export gradient has no bands", "\(w) depth \(depth)")
+    print(String(format: "         worst error %.2f of one step, %d-bit", w, depth))
+}
+// An 8-bit gradient, strongly brightened: its steps must not become bands.
+let coarse = try PhotoSource(url: makePhoto("coarse.png", 1024, 64) { x, _ in let v = (0.05 + 0.1 * Double(x) / 1023) + 0.5 / 255; return (v, v, v) })
+let pushed = pixels(coarse, edit { $0.exposure = 2 })
+let rowP = (0..<1024).map { pushed.at($0, 32).0 * 255 }
+let jumps = zip(rowP, rowP.dropFirst()).map { $1 - $0 }
+check(jumps[40..<980].max()! < 0.9, "brightening an 8-bit photo does not reveal steps", "\(jumps[40..<980].max()!)")
+let tops = pixels(ramp, edit { $0.exposure = 1.5 })
+check(tops.at(200, 8).0 < tops.at(228, 8).0 - 0.004 && tops.at(228, 8).0 < tops.at(250, 8).0 - 0.002, "brightening keeps detail in highlights", "\(tops.at(200, 8).0) \(tops.at(228, 8).0) \(tops.at(250, 8).0)")
+let reds = try PhotoSource(url: makePhoto("reds.png", 256, 16) { x, _ in (0.5 + 0.5 * Double(x) / 255, 0.2, 0.2) })
+let vivid = pixels(reds, edit { $0.saturation = 100 })
+let rv = stride(from: 10, to: 250, by: 20).map { vivid.at($0, 8).0 }
+check(zip(rv, rv.dropFirst()).allSatisfy { $1 > $0 + 0.002 }, "full saturation keeps shading in strong colors", "\(rv)")
+let hist = renderer.view(flat, settings: EditSettings(), zoom: 1, region: CGRect(x: 0, y: 0, width: 1, height: 1))!.histogram
+check((126...129).contains(hist.brightness.firstIndex(of: 1) ?? 0), "brightness histogram peaks at mid grey")
+
 print("Saved settings")
 var full = edit { $0.exposure = 1.5; $0.grainAmount = 20; $0.crop = CropRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5); $0.curves.blue = curve.curves.rgb }
 full.whiteBalance = WhiteBalance(temperature: 5000, tint: 5, reference: ref)
@@ -200,6 +288,19 @@ let locked = tmp.appendingPathComponent("locked"); try FileManager.default.creat
 try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
 try store.save(full, for: locked.appendingPathComponent("a.jpg"))
 check(try store.load(for: locked.appendingPathComponent("a.jpg")) == full, "edits save when the photo folder is read-only")
+let lib = LibraryStore(folder: tmp.appendingPathComponent("library"))
+let movable = try makePhoto("movable.png", 8, 8) { _, _ in (0, 0, 0) }
+var entry = LibraryEntry(url: movable); entry.settings = full
+try lib.save([entry])
+check(lib.load() == [entry], "photo list reloads exactly")
+let newPlace = locked.deletingLastPathComponent().appendingPathComponent("renamed.png")
+try FileManager.default.moveItem(at: movable, to: newPlace)
+check(lib.load()[0].locate()?.lastPathComponent == "renamed.png", "a renamed photo is found again")
+try FileManager.default.removeItem(at: newPlace)
+check(lib.load()[0].locate() == nil, "a missing photo is reported as missing")
+try Data("junk".utf8).write(to: lib.file)
+let reread = lib.load()
+check(try reread.isEmpty && FileManager.default.contentsOfDirectory(atPath: lib.folder.path).contains { $0.hasPrefix("Photos-unreadable") }, "a damaged list is set aside, not overwritten")
 let pasted = EditSettings().applying(full, groups: SettingsGroup.defaults, for: ref)
 check(pasted.exposure == 1.5 && pasted.crop.isFull && pasted.whiteBalance?.temperature == 5000, "paste applies edits but not the crop")
 let presets = PresetStore(folder: tmp.appendingPathComponent("presets"))

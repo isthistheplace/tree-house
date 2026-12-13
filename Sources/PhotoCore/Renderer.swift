@@ -6,6 +6,7 @@ public struct Histogram: Equatable {
     public var red = [Float](repeating: 0, count: 256)
     public var green = [Float](repeating: 0, count: 256)
     public var blue = [Float](repeating: 0, count: 256)
+    public var brightness = [Float](repeating: 0, count: 256)
     /// Share of pixels (0...1) that are pure black or have a fully blown channel.
     public var clippedShadows = 0.0
     public var clippedHighlights = 0.0
@@ -26,14 +27,14 @@ public final class Renderer {
         .workingFormat: CIFormat.RGBAh.rawValue,
         .cacheIntermediates: false,
     ])
-    private var cache: [(url: URL, key: String, image: CIImage)] = []
+    private var cache: [(source: PhotoSource, key: String, image: CIImage)] = []
 
     public init() {}
 
     /// Decoding is the slow part, so recent decodes are kept in memory.
     func decoded(_ source: PhotoSource, scale: CGFloat, settings: EditSettings) -> CIImage? {
         let key = source.decodeKey(scale: scale, settings: settings)
-        cache.removeAll { $0.url != source.url }
+        cache.removeAll { $0.source !== source }
         if let hit = cache.first(where: { $0.key == key }) { return hit.image }
         guard let image = source.decode(scale: scale, settings: settings) else { return nil }
         let w = Int(image.extent.width), h = Int(image.extent.height)
@@ -43,14 +44,16 @@ public final class Renderer {
         guard let buffer else { return image }
         context.render(image, to: buffer, bounds: image.extent, colorSpace: Pipeline.workingSpace)
         let stored = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: Pipeline.workingSpace])
-        cache.append((source.url, key, stored))
-        if cache.count > 2 { cache.removeFirst() }
+        cache.append((source, key, stored))
+        if cache.count > 3 { cache.removeFirst() }
         return stored
     }
 
     /// `zoom` is screen pixels per photo pixel. `region` is the visible part, 0...1 from top left.
-    public func view(_ source: PhotoSource, settings: EditSettings, zoom: CGFloat,
-                     region: CGRect, includeCrop: Bool = true) -> RenderedView? {
+    /// `display` is the screen's own color space: rendering straight into it means colors
+    /// are rounded once, not again when the system converts them for the screen.
+    public func view(_ source: PhotoSource, settings: EditSettings, zoom: CGFloat, region: CGRect,
+                     includeCrop: Bool = true, display: CGColorSpace? = nil) -> RenderedView? {
         let scale = min(zoom, 1)
         guard let base = decoded(source, scale: scale, settings: settings) else { return nil }
         let out = Pipeline.render(base, source: source, settings: settings, scale: scale, includeCrop: includeCrop)
@@ -58,57 +61,59 @@ public final class Renderer {
         var rect = CGRect(x: region.minX * e.width, y: (1 - region.maxY) * e.height,
                           width: region.width * e.width, height: region.height * e.height).integral
         rect = rect.intersection(e)
-        guard !rect.isEmpty, let (image, bytes) = bitmap(out, rect: rect) else { return nil }
+        let space = display.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? Pipeline.displayP3
+        guard !rect.isEmpty, let image = bitmap(out, rect: rect, space: space) else { return nil }
 
-        var histogram = Histogram()
-        if rect == e {
-            histogram = Self.histogram(bytes)
-        } else {
-            // Zoomed in: still measure the whole photo.
-            let small = min(512 / max(source.fullSize.width, source.fullSize.height), 1)
-            if let b = decoded(source, scale: small, settings: settings) {
-                let o = Pipeline.render(b, source: source, settings: settings, scale: small, includeCrop: includeCrop)
-                if let (_, data) = bitmap(o, rect: o.extent) { histogram = Self.histogram(data) }
-            }
-        }
         let shown = CGRect(x: rect.minX / e.width, y: 1 - rect.maxY / e.height,
                            width: rect.width / e.width, height: rect.height / e.height)
-        return RenderedView(image: image, region: shown, histogram: histogram)
+        return RenderedView(image: image, region: shown,
+                            histogram: histogram(source, settings: settings, scale: scale, includeCrop: includeCrop))
     }
 
-    private func bitmap(_ image: CIImage, rect: CGRect) -> (CGImage, Data)? {
+    /// Measures the whole photo, also when zoomed in.
+    private func histogram(_ source: PhotoSource, settings: EditSettings, scale: CGFloat, includeCrop: Bool) -> Histogram {
+        let small = min(640 / max(source.fullSize.width, source.fullSize.height), scale)
+        guard let base = decoded(source, scale: small, settings: settings) else { return Histogram() }
+        let out = Pipeline.render(base, source: source, settings: settings, scale: small, includeCrop: includeCrop)
+        let w = Int(out.extent.width), h = Int(out.extent.height)
+        var data = Data(count: w * h * 4)
+        data.withUnsafeMutableBytes {
+            context.render(out, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: out.extent,
+                           format: .RGBA8, colorSpace: Pipeline.displayP3)
+        }
+        return Self.histogram(data)
+    }
+
+    private func bitmap(_ image: CIImage, rect: CGRect, space: CGColorSpace) -> CGImage? {
         let w = Int(rect.width), h = Int(rect.height), row = w * 4
         var data = Data(count: row * h)
         data.withUnsafeMutableBytes {
-            context.render(image, toBitmap: $0.baseAddress!, rowBytes: row, bounds: rect,
-                           format: .RGBA8, colorSpace: Pipeline.displayP3)
+            context.render(Pipeline.dithered(image, bits: 8), toBitmap: $0.baseAddress!, rowBytes: row, bounds: rect,
+                           format: .RGBA8, colorSpace: space)
         }
-        guard let provider = CGDataProvider(data: data as CFData),
-              let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row,
-                               space: Pipeline.displayP3,
-                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else { return nil }
-        return (cg, data)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
     static func histogram(_ data: Data) -> Histogram {
-        var r = [Int](repeating: 0, count: 256), g = r, b = r, dark = 0, bright = 0, n = 0
+        var r = [Int](repeating: 0, count: 256), g = r, b = r, l = r, dark = 0, bright = 0, n = 0
         data.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
-            let step = max(p.count / 4 / 300_000, 1) * 4
-            for i in stride(from: 0, to: p.count - 3, by: step) {
-                let (x, y, z) = (p[i], p[i + 1], p[i + 2])
-                r[Int(x)] += 1; g[Int(y)] += 1; b[Int(z)] += 1; n += 1
+            for i in stride(from: 0, to: p.count - 3, by: 4) {
+                let x = Int(p[i]), y = Int(p[i + 1]), z = Int(p[i + 2])
+                r[x] += 1; g[y] += 1; b[z] += 1; n += 1
+                l[min((x * 229 + y * 692 + z * 79 + 500) / 1000, 255)] += 1
                 if x == 0 && y == 0 && z == 0 { dark += 1 }
                 if x == 255 || y == 255 || z == 255 { bright += 1 }
             }
         }
         // Scale to the tallest inner bin so clipped ends do not flatten the graph.
-        let peak = Float(max((r[1..<255] + g[1..<255] + b[1..<255]).max() ?? 1, 1))
+        func scaled(_ bins: [Int], _ peak: Int) -> [Float] { bins.map { min(Float($0) / Float(max(peak, 1)), 1) } }
+        let peak = [r, g, b].compactMap { $0[1..<255].max() }.max() ?? 1
         var out = Histogram()
-        out.red = r.map { min(Float($0) / peak, 1) }
-        out.green = g.map { min(Float($0) / peak, 1) }
-        out.blue = b.map { min(Float($0) / peak, 1) }
+        out.red = scaled(r, peak); out.green = scaled(g, peak); out.blue = scaled(b, peak)
+        out.brightness = scaled(l, l[1..<255].max() ?? 1)
         out.clippedShadows = Double(dark) / Double(max(n, 1))
         out.clippedHighlights = Double(bright) / Double(max(n, 1))
         return out

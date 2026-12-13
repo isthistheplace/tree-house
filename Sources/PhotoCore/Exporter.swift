@@ -17,12 +17,14 @@ public struct ExportOptions: Codable, Equatable {
         var cg: CGColorSpace { CGColorSpace(name: self == .sRGB ? CGColorSpace.sRGB : CGColorSpace.displayP3)! }
     }
     public var format = Format.jpeg
-    public var quality = 0.92
+    /// Below 1, JPEG compression removes the fine dithering that keeps gradients smooth.
+    public var quality = 1.0
     public var space = Space.sRGB
     /// Longest side in pixels; nil keeps full size.
     public var longEdge: Int?
     public var keepCameraInfo = true
     public var keepLocation = false
+    public var frame = FrameOptions()
     public init() {}
 }
 
@@ -33,15 +35,20 @@ public enum Exporter {
                 != source.url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() else {
             throw PhotoError.exportFailed("That would replace the original photo. Choose another name.")
         }
-        let size = Pipeline.outputSize(source.fullSize, settings: settings)
+        let photo = Pipeline.outputSize(source.fullSize, settings: settings)
+        // The chosen size includes the frame.
+        let size = options.frame.layout(photo: photo).outer
         var scale: CGFloat = 1
         if let edge = options.longEdge, edge > 0 { scale = min(CGFloat(edge) / max(size.width, size.height), 1) }
 
         guard let base = source.decode(scale: scale, settings: settings) else {
             throw PhotoError.unreadable(source.url.lastPathComponent)
         }
-        let out = Pipeline.render(base, source: source, settings: settings, scale: scale)
-        let deep = options.format == .tiff || options.format == .png
+        var out = Pipeline.render(base, source: source, settings: settings, scale: scale)
+        out = options.frame.apply(to: out)
+        // JPEG holds 8 bits per channel and HEIC gets 10; PNG and TIFF keep all 16.
+        let deep = options.format != .jpeg
+        if options.format.hasQuality { out = Pipeline.dithered(out, bits: deep ? 10 : 8) }
         guard let cg = context.createCGImage(out, from: out.extent, format: deep ? .RGBA16 : .RGBA8,
                                              colorSpace: options.space.cg) else {
             throw PhotoError.exportFailed("The photo could not be rendered.")
@@ -81,5 +88,19 @@ public enum Exporter {
         } else {
             try FileManager.default.moveItem(at: temp, to: url)
         }
+    }
+}
+
+extension Renderer {
+    /// A small picture of the finished, framed photo for the export window.
+    public func framedPreview(_ source: PhotoSource, settings: EditSettings, frame: FrameOptions, longEdge: CGFloat,
+                              display: CGColorSpace? = nil) -> CGImage? {
+        let full = max(source.fullSize.width, source.fullSize.height)
+        let size = frame.layout(photo: Pipeline.outputSize(source.fullSize, settings: settings)).outer
+        let scale = min(longEdge / max(size.width, size.height), 1200 / full, 1)
+        guard let base = decoded(source, scale: scale, settings: settings) else { return nil }
+        let out = frame.apply(to: Pipeline.render(base, source: source, settings: settings, scale: scale))
+        return context.createCGImage(Pipeline.dithered(out, bits: 8), from: out.extent, format: .RGBA8,
+                                     colorSpace: display ?? Pipeline.displayP3)
     }
 }
