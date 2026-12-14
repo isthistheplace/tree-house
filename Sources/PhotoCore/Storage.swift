@@ -12,6 +12,12 @@ private let testFolder = ProcessInfo.processInfo.environment["TREEHOUSE_DATA"].m
 public let appSupportFolder: URL = testFolder ?? FileManager.default
     .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tree House")
 
+#if os(iOS)
+/// The iPhone app keeps its own copy of each photo here. The Files app shows this folder.
+public let photosFolder: URL = testFolder?.appendingPathComponent("Photos")
+    ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Photos")
+#endif
+
 /// Saves each photo's edits in a small file beside it ("P1000123.RW2.treehouse.json").
 /// If that folder is read-only, such as a locked card, edits go to the app's own folder.
 public struct EditStore {
@@ -94,7 +100,9 @@ public struct PresetStore {
     }
 
     public func delete(_ p: Preset) throws {
-        if testFolder != nil { try FileManager.default.removeItem(at: file(p)) }
-        else { try FileManager.default.trashItem(at: file(p), resultingItemURL: nil) }
+        #if os(macOS)
+        if testFolder == nil { try FileManager.default.trashItem(at: file(p), resultingItemURL: nil); return }
+        #endif
+        try FileManager.default.removeItem(at: file(p))
     }
 }

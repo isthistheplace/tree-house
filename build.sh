@@ -3,8 +3,8 @@
 source "$(dirname "$0")/scripts/core.sh"
 echo "Building app…"
 swiftc "${flags[@]}" -parse-as-library -module-name TreeHouse -I "$out" -L "$out" -lPhotoCore \
-  "$root"/Sources/TreeHouse/*.swift -o "$out/TreeHouse"
-mark="$root/Sources/TreeHouse/TreeMark.swift"
+  "$root"/Sources/Shared/*.swift "$root"/Sources/TreeHouse/*.swift -o "$out/TreeHouse"
+mark="$root/Sources/Shared/TreeMark.swift"
 if [ ! -f "$out/AppIcon.icns" ] || [ "$mark" -nt "$out/AppIcon.icns" ] || [ "$root/scripts/make-icon.swift" -nt "$out/AppIcon.icns" ]; then
   swiftc "${flags[@]}" -parse-as-library "$root/scripts/make-icon.swift" "$mark" -o "$out/make-icon"
   "$out/make-icon" "$out/AppIcon.iconset"

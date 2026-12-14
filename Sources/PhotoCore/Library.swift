@@ -18,11 +18,24 @@ public struct LibraryEntry: Codable, Identifiable, Equatable {
 
     public var name: String { (path as NSString).lastPathComponent }
 
+    /// The same photo inside `folder`. An iPhone app's folder moves when the app is updated, so
+    /// only the file's name can be relied on there.
+    public func moved(to folder: URL) -> LibraryEntry {
+        var e = self
+        e.path = folder.appendingPathComponent(name).standardizedFileURL.path
+        return e
+    }
+
     /// Where the photo is now, or nil if it cannot be found.
     public func locate() -> URL? {
         if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
         var stale = false
-        guard let bookmark, let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &stale),
+        #if os(macOS)
+        let options: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
+        #else
+        let options: URL.BookmarkResolutionOptions = .withoutUI
+        #endif
+        guard let bookmark, let url = try? URL(resolvingBookmarkData: bookmark, options: options, bookmarkDataIsStale: &stale),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }

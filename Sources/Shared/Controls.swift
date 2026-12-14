@@ -19,6 +19,7 @@ struct AdjustSlider: View {
     private var changed: Bool { abs(value - neutral) > 1e-9 }
 
     var body: some View {
+        #if os(macOS)
         VStack(spacing: 3) {
             HStack {
                 Text(name).foregroundStyle(changed ? Theme.ink : Theme.muted)
@@ -34,10 +35,40 @@ struct AdjustSlider: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: reset)
         .help("Double-click to reset")
+        #else
+        // The whole row is the slider, so a finger never has to hit the knob.
+        VStack(spacing: 2) {
+            HStack {
+                Text(name).foregroundStyle(changed ? Theme.ink : Theme.muted)
+                Spacer()
+                Text(format(value)).monospacedDigit().foregroundStyle(changed ? Theme.accent : Theme.muted)
+            }
+            .font(Theme.font(12)).lineLimit(1)
+            TrackLine(value: value, range: range, neutral: neutral, track: track).frame(height: 24)
+        }
+        .overlay {
+            SlidePad(began: { start = value }, moved: { move($0) }, tapped: { if $0 > 0.75 { text = format(value); typing = true } }, doubleTapped: reset)
+        }
+        .accessibilityRepresentation { Slider(value: $value, in: range) { Text(name) } }
+        .alert(name, isPresented: $typing) {
+            TextField("Value", text: $text).keyboardType(.numbersAndPunctuation)
+            Button("Set") { typing = true; finish() }
+            Button("Reset", action: reset)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("From \(format(range.lowerBound)) to \(format(range.upperBound))") }
+        #endif
     }
+
+    #if os(iOS)
+    @State private var start = 0.0
+    private func move(_ part: CGFloat) {
+        value = rounded(min(max(start + Double(part) * (range.upperBound - range.lowerBound), range.lowerBound), range.upperBound))
+    }
+    #endif
 
     private func reset() { typing = false; value = neutral }
 
+    #if os(macOS)
     @ViewBuilder private var number: some View {
         if typing {
             TextField("", text: $text).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 60)
@@ -54,6 +85,7 @@ struct AdjustSlider: View {
                 .accessibilityHidden(true)
         }
     }
+    #endif
 
     private func finish() {
         guard typing else { return }
@@ -75,49 +107,77 @@ struct AdjustSlider: View {
 }
 
 /// A thin line with a round knob, filled from the neutral value.
+struct TrackLine: View {
+    let value: Double
+    let range: ClosedRange<Double>
+    let neutral: Double
+    let track: [Color]?
+    static let knob: CGFloat = Platform.isTouch ? 20 : 13
+
+    var body: some View {
+        GeometryReader { geo in
+            let knob = Self.knob, w = geo.size.width - knob, line: CGFloat = Platform.isTouch ? 4 : 3
+            let x = position(value) * w + knob / 2, zero = position(neutral) * w + knob / 2
+            ZStack(alignment: .leading) {
+                if let track {
+                    LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing).frame(height: line).clipShape(Capsule())
+                } else {
+                    Capsule().fill(Theme.track).frame(height: line)
+                    Capsule().fill(Theme.accent).frame(width: abs(x - zero), height: line).offset(x: min(x, zero))
+                }
+                Circle().fill(Theme.knob).overlay { Circle().strokeBorder(Theme.accent, lineWidth: 1.5) }
+                    .frame(width: knob, height: knob).offset(x: x - knob / 2)
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    func position(_ v: Double) -> CGFloat {
+        CGFloat((min(max(v, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound))
+    }
+}
+
 struct TrackSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let neutral: Double
     let track: [Color]?
     let reset: () -> Void
+    private var line: TrackLine { TrackLine(value: value, range: range, neutral: neutral, track: track) }
+
+    #if os(macOS)
     @State private var grab: CGFloat?
-    private let knob: CGFloat = 13
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width - knob
-            let x = position(value) * w + knob / 2, zero = position(neutral) * w + knob / 2
-            ZStack(alignment: .leading) {
-                if let track {
-                    LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing).frame(height: 3).clipShape(Capsule())
-                } else {
-                    Capsule().fill(Theme.track).frame(height: 3)
-                    Capsule().fill(Theme.accent).frame(width: abs(x - zero), height: 3).offset(x: min(x, zero))
-                }
-                Circle().fill(Theme.knob).overlay { Circle().strokeBorder(Theme.accent, lineWidth: 1.5) }
-                    .frame(width: knob, height: knob).offset(x: x - knob / 2)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(TapGesture(count: 2).onEnded(reset).exclusively(before: SpatialTapGesture().onEnded { move(to: $0.location.x, w) }))
-            .simultaneousGesture(DragGesture(minimumDistance: 2)
-                .onChanged { g in
-                    // Grabbing the knob off-centre must not make it jump.
-                    if grab == nil { grab = abs(g.startLocation.x - x) <= knob ? g.startLocation.x - x : 0 }
-                    move(to: g.location.x - grab!, w)
-                }
-                .onEnded { _ in grab = nil })
+            let knob = TrackLine.knob, w = geo.size.width - knob, x = line.position(value) * w + knob / 2
+            line
+                .contentShape(Rectangle())
+                .gesture(TapGesture(count: 2).onEnded(reset).exclusively(before: SpatialTapGesture().onEnded { move(to: $0.location.x, w) }))
+                .simultaneousGesture(DragGesture(minimumDistance: 2)
+                    .onChanged { g in
+                        // Grabbing the knob off-centre must not make it jump.
+                        if grab == nil { grab = abs(g.startLocation.x - x) <= knob ? g.startLocation.x - x : 0 }
+                        move(to: g.location.x - grab!, w)
+                    }
+                    .onEnded { _ in grab = nil })
         }
     }
 
-    private func position(_ v: Double) -> CGFloat {
-        CGFloat((min(max(v, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound))
-    }
     private func move(to x: CGFloat, _ w: CGFloat) {
-        let t = Double(min(max((x - knob / 2) / max(w, 1), 0), 1))
+        let t = Double(min(max((x - TrackLine.knob / 2) / max(w, 1), 0), 1))
         value = range.lowerBound + t * (range.upperBound - range.lowerBound)
     }
+    #else
+    @State private var start = 0.0
+    var body: some View {
+        line.overlay {
+            SlidePad(began: { start = value },
+                     moved: { value = min(max(start + Double($0) * (range.upperBound - range.lowerBound), range.lowerBound), range.upperBound) },
+                     tapped: { _ in }, doubleTapped: reset)
+        }
+    }
+    #endif
 }
 
 struct Panel<Content: View>: View {
@@ -133,12 +193,13 @@ struct Panel<Content: View>: View {
     }
 
     var body: some View {
+        #if os(macOS)
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Button { open.toggle() } label: {
                     HStack(spacing: 7) {
                         Text(title).font(Theme.font(13, .semibold))
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(9, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.muted)
                         Spacer()
                     }
@@ -153,7 +214,23 @@ struct Panel<Content: View>: View {
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1).padding(.horizontal, 18) }
+        #else
+        // On iPhone one panel shows at a time, chosen from a row of names above it.
+        VStack(alignment: .leading, spacing: 10) {
+            if shownPanel == title {
+                content
+                if changed {
+                    Button("Reset \(title.lowercased())", action: onReset).buttonStyle(QuietButton(outlined: true)).frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .preference(key: PanelNames.self, value: [PanelName(title: title, changed: changed)])
+        #endif
     }
+    #if os(iOS)
+    @Environment(\.shownPanel) private var shownPanel
+    #endif
 }
 
 struct HistogramView: View {
@@ -236,7 +313,11 @@ struct CurveEditor: View {
                 .gesture(SpatialTapGesture(count: 2).onEnded { remove(near: $0.location, size) })
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { drag($0, size) }.onEnded { _ in dragging = nil })
         }
+        #if os(macOS)
         .aspectRatio(1, contentMode: .fit)
+        #else
+        .frame(height: 186)
+        #endif
         .overlay { Rectangle().strokeBorder(Theme.line) }
         .uiCheck("curve")
         .help("Click to add a point, drag to shape, double-click a point to remove it")
@@ -273,15 +354,16 @@ struct CurveEditor: View {
             }
             ctx.stroke(p, with: .color(c.color.opacity(c == channel ? 1 : 0.4)), lineWidth: c == channel ? 1.5 : 1)
         }
+        let dot: CGFloat = Platform.isTouch ? 6 : 4
         for p in points {
             let c = spot(p, size)
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(channel.color))
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - dot, y: c.y - dot, width: 2 * dot, height: 2 * dot)), with: .color(channel.color))
         }
     }
 
     private func nearest(_ at: CGPoint, _ size: CGSize) -> Int? {
         let d = points.map { p -> CGFloat in let c = spot(p, size); return hypot(c.x - at.x, c.y - at.y) }
-        guard let i = d.indices.min(by: { d[$0] < d[$1] }), d[i] < 14 else { return nil }
+        guard let i = d.indices.min(by: { d[$0] < d[$1] }), d[i] < 14 * Platform.reach else { return nil }
         return i
     }
 

@@ -1,8 +1,7 @@
-import AppKit
 import SwiftUI
 
 /// Colors and shared controls: green accents on white, or on near-black in Dark Mode.
-/// Every color follows the Mac's appearance by itself.
+/// Every color follows the system's appearance by itself.
 enum Theme {
     /// Panels and windows.
     static let background = color((1, 1, 1), (0.112, 0.124, 0.116))
@@ -19,14 +18,21 @@ enum Theme {
     static let knob = color((1, 1, 1), (0.850, 0.885, 0.860))
 
     private static func color(_ light: (CGFloat, CGFloat, CGFloat), _ dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+        #if os(macOS)
         Color(nsColor: NSColor(name: nil) { look in
             let c = look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
         })
+        #else
+        Color(uiColor: UIColor { look in
+            let c = look.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+        #endif
     }
 
-    /// The Mac's own typeface, SF Pro.
-    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
+    /// The system's own typeface, SF Pro.
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * Platform.type, weight: weight) }
 }
 
 /// Quiet button: plain until the pointer is over it.
@@ -44,7 +50,7 @@ struct QuietButton: ButtonStyle {
             configuration.label
                 .font(Theme.font(12.5))
                 .foregroundStyle(selected ? Theme.accent : Theme.ink)
-                .padding(.horizontal, 9).frame(minWidth: 30, minHeight: 28)
+                .padding(.horizontal, 9).frame(minWidth: Platform.isTouch ? 42 : 30, minHeight: Platform.isTouch ? 40 : 28)
                 .background(selected || configuration.isPressed || (hover && enabled) ? Theme.wash : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .overlay { if outlined { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line) } }
                 .opacity(enabled ? 1 : 0.35)
@@ -59,7 +65,7 @@ struct MainButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Theme.font(13, .medium)).foregroundStyle(.white)
-            .padding(.horizontal, 14).frame(minHeight: 30)
+            .padding(.horizontal, 14).frame(minHeight: Platform.isTouch ? 38 : 30)
             .background(Theme.fill.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 8))
             .opacity(enabled ? 1 : 0.35)
     }
@@ -71,10 +77,11 @@ struct CheckStyle: ToggleStyle {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 4).fill(configuration.isOn ? Theme.fill : Theme.background)
                     .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(configuration.isOn ? Theme.accent : Theme.muted.opacity(0.6)) }
-                    .overlay { if configuration.isOn { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) } }
-                    .frame(width: 16, height: 16)
+                    .overlay { if configuration.isOn { Image(systemName: "checkmark").font(Theme.font(9, .bold)).foregroundStyle(.white) } }
+                    .frame(width: 16 * Platform.type, height: 16 * Platform.type)
                 configuration.label.font(Theme.font(12.5)).foregroundStyle(Theme.ink)
             }
+            .frame(minHeight: Platform.isTouch ? 34 : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -92,7 +99,7 @@ struct Choices<T: Hashable>: View {
                 Button { selection = value } label: {
                     Text(name).font(Theme.font(11.5, selection == value ? .medium : .regular))
                         .foregroundStyle(selection == value ? Theme.accent : Theme.muted)
-                        .lineLimit(1).frame(maxWidth: .infinity, minHeight: 24)
+                        .lineLimit(1).frame(maxWidth: .infinity, minHeight: Platform.isTouch ? 36 : 24)
                         .background(selection == value ? Theme.wash : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
@@ -109,7 +116,7 @@ struct DropDown<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         Menu { content } label: {
-            HStack { Text(title).lineLimit(1); Spacer(minLength: 6); Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) }
+            HStack { Text(title).lineLimit(1); Spacer(minLength: 6); Image(systemName: "chevron.down").font(Theme.font(9, .semibold)) }
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(QuietButton(outlined: true))
     }
@@ -125,7 +132,7 @@ struct Tile<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                icon.frame(height: 20)
+                icon.frame(height: 20 * Platform.type)
                 Text(name).font(Theme.font(10.5, selected ? .medium : .regular)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
             }
             .foregroundStyle(selected ? Theme.accent : Theme.ink)
@@ -148,7 +155,8 @@ struct IconButton: View {
         self.icon = icon; self.help = help; self.selected = selected; self.action = action
     }
     var body: some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 12.5)) }
-            .buttonStyle(QuietButton(selected: selected)).help(help).accessibilityLabel(help)
+        Button(action: action) { Image(systemName: icon).font(Theme.font(Platform.isTouch ? 14 : 12.5)) }
+            .buttonStyle(QuietButton(selected: selected)).help(help)
+            .accessibilityLabel(Platform.isTouch ? String(help.prefix { $0 != "(" }) : help) // keys mean nothing on a phone
     }
 }

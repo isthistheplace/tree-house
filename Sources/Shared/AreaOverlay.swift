@@ -53,7 +53,7 @@ struct AreaShape {
     private var pointsPerUnit: CGFloat { max(long * model.viewport.scale / model.viewport.pixelScale, 1) }
 
     var handles: [(Handle, CGPoint)] {
-        let rx = CGFloat(area.radiusX), ry = CGFloat(area.radiusY), gap: CGFloat = 30 / pointsPerUnit
+        let rx = CGFloat(area.radiusX), ry = CGFloat(area.radiusY), gap: CGFloat = (Platform.isTouch ? 44 : 30) / pointsPerUnit
         var h: [(Handle, CGPoint)] = [(.centre, spot(0, 0))]
         switch style {
         case .spot: break
@@ -65,9 +65,9 @@ struct AreaShape {
 
     func handle(near p: CGPoint) -> Handle? {
         let near = handles.map { ($0.0, hypot($0.1.x - p.x, $0.1.y - p.y)) }.min { $0.1 < $1.1 }
-        if let near, near.1 < 14 { return near.0 }
+        if let near, near.1 < 14 * Platform.reach { return near.0 }
         if style == .gradient || style == .band { // the lines can be dragged anywhere along their length
-            let v = Self.turned(offset(p, area), -area.angle).y, reach: CGFloat = 7 / pointsPerUnit
+            let v = Self.turned(offset(p, area), -area.angle).y, reach: CGFloat = 7 * Platform.reach / pointsPerUnit
             if abs(v) < reach { return .centre }
             if abs(abs(v) - CGFloat(area.radiusY)) < reach { return .side(0, v > 0 ? 1 : -1) }
         }
@@ -134,7 +134,7 @@ struct AreaOverlay: View {
                 case .spot: break
                 }
                 for (h, p) in s.handles {
-                    let r: CGFloat = h == .centre ? 6.5 : 5
+                    let r: CGFloat = (h == .centre ? 6.5 : 5) * (Platform.isTouch ? 1.4 : 1)
                     let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
                     ctx.fill(dot, with: .color(h == .centre ? Theme.fill : .white))
                     ctx.stroke(dot, with: .color(h == .centre ? .white : Theme.fill), lineWidth: 1.5)
@@ -159,7 +159,7 @@ struct BrushRing: View {
                 Circle().stroke(.black.opacity(0.4), lineWidth: 2.5)
                 Circle().stroke(.white, lineWidth: 1.25)
                 Circle().stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).padding(r * model.brush.softness / 100 * 0.98)
-                Image(systemName: model.brush.erase ? "minus" : "plus").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).shadow(radius: 1)
+                Image(systemName: model.brush.erase ? "minus" : "plus").font(Theme.font(9, .bold)).foregroundStyle(.white).shadow(radius: 1)
             }
             .frame(width: 2 * r, height: 2 * r).position(p)
             .allowsHitTesting(false)

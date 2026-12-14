@@ -30,8 +30,17 @@ public final class Renderer {
         .cacheIntermediates: false,
     ])
     private var cache: [(source: PhotoSource, key: String, image: CIImage)] = []
+    #if os(iOS)
+    /// A full-size RAW takes about 200 MB, and iPhones close apps that use too much memory.
+    private static let cachedPixels: CGFloat = 40e6
+    #else
+    private static let cachedPixels = CGFloat.infinity
+    #endif
 
     public init() {}
+
+    /// Frees the decoded photos; they are read again when needed.
+    public func freeMemory() { cache = []; context.clearCaches() }
 
     /// Decoding is the slow part, so recent decodes are kept in memory.
     func decoded(_ source: PhotoSource, scale: CGFloat, settings: EditSettings) -> CIImage? {
@@ -47,7 +56,7 @@ public final class Renderer {
         context.render(image, to: buffer, bounds: image.extent, colorSpace: Pipeline.workingSpace)
         let stored = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: Pipeline.workingSpace])
         cache.append((source, key, stored))
-        if cache.count > 5 { cache.removeFirst() }
+        while cache.count > 1, cache.count > 5 || cache.reduce(0, { $0 + $1.image.extent.width * $1.image.extent.height }) > Self.cachedPixels { cache.removeFirst() }
         return stored
     }
 

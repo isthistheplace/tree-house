@@ -6,6 +6,7 @@ struct ToolHeader: View {
     @EnvironmentObject var model: EditorModel
     let title: String, hint: String
     var body: some View {
+        #if os(macOS)
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(Theme.font(15, .semibold))
@@ -16,6 +17,7 @@ struct ToolHeader: View {
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1).padding(.horizontal, 18) }
+        #endif
     }
 }
 
@@ -43,7 +45,7 @@ struct CropPanel: View {
                     ForEach(AspectPreset.allCases) { a in
                         Tile(name: a.rawValue, selected: model.customAspect == nil && model.aspect == a) { model.choose(a) } icon: { icon(a) }.help(a.note).uiCheck("aspect " + a.rawValue)
                     }
-                    Tile(name: "Turn", selected: false) { model.turnAspect() } icon: { Image(systemName: "rectangle.portrait.rotate").font(.system(size: 15)) }
+                    Tile(name: "Turn", selected: false) { model.turnAspect() } icon: { Image(systemName: "rectangle.portrait.rotate").font(Theme.font(15)) }
                         .help("Switch between wide and tall").disabled(model.cropAspect == nil).uiCheck("aspect turn")
                 }
                 HStack(spacing: 8) {
@@ -91,7 +93,7 @@ struct CropPanel: View {
 
     @ViewBuilder private func icon(_ a: AspectPreset) -> some View {
         switch a {
-        case .original: Image(systemName: "photo").font(.system(size: 14))
+        case .original: Image(systemName: "photo").font(Theme.font(14))
         case .free: RoundedRectangle(cornerRadius: 2).stroke(style: StrokeStyle(lineWidth: 1.3, dash: [3, 2])).frame(width: 24, height: 17)
         default:
             let r = a.ratio ?? 1, w = min(28, 18 * r)
@@ -99,15 +101,26 @@ struct CropPanel: View {
         }
     }
     private func number(_ text: Binding<String>, _ prompt: String) -> some View {
-        TextField(prompt, text: text).textFieldStyle(.plain).multilineTextAlignment(.center).font(Theme.font(12)).frame(width: 46, height: 26)
+        TextField(prompt, text: text).textFieldStyle(.plain).multilineTextAlignment(.center).font(Theme.font(12)).frame(width: 46 * Platform.type, height: Platform.isTouch ? 38 : 26)
             .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line) }.onSubmit(useCustom)
-            .onExitCommand { NSApp.keyWindow?.makeFirstResponder(nil) }
+            #if os(macOS)
+            .onExitCommand(perform: stopTyping)
+            #else
+            .keyboardType(.numbersAndPunctuation).submitLabel(.done)
+            #endif
+    }
+    private func stopTyping() {
+        #if os(macOS)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        #else
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
     private var custom: Double? {
         guard let w = Double(across.replacingOccurrences(of: ",", with: ".")), let h = Double(down.replacingOccurrences(of: ",", with: ".")), w > 0, h > 0 else { return nil }
         return w / h
     }
-    private func useCustom() { if let custom { model.chooseCustom(custom); NSApp.keyWindow?.makeFirstResponder(nil) } }
+    private func useCustom() { if let custom { model.chooseCustom(custom); stopTyping() } }
 }
 
 // MARK: Masks
@@ -130,7 +143,7 @@ extension Mask.Kind {
         case .linear: return "Fades from one side, good for skies"
         case .radial: return "An oval that fades at its edge"
         case .brightness: return "Only the bright or the dark parts"
-        case .color: return "Everything close to a color you click"
+        case .color: return "Everything close to a color you pick"
         }
     }
 }
@@ -143,7 +156,7 @@ struct MaskPanel: View {
         Panel("Add a mask", changed: false, onReset: {}) {
             tiles(3) {
                 ForEach(Mask.Kind.allCases) { k in
-                    Tile(name: k.name) { model.add(k) } icon: { Image(systemName: k.icon).font(.system(size: 15)) }.help(k.hint).uiCheck("add " + k.name)
+                    Tile(name: k.name) { model.add(k) } icon: { Image(systemName: k.icon).font(Theme.font(15)) }.help(k.hint).uiCheck("add " + k.name)
                 }
             }
         }
@@ -171,7 +184,7 @@ struct MaskPanel: View {
             case .subject, .brush: EmptyView()
             case .linear: note("Drag the lines to place the fade. The round handle turns it.")
             case .radial:
-                note("Drag the handles to size and turn it. Hold Shift to keep its shape.")
+                note(Platform.isTouch ? "Drag the handles on the photo to size and turn it." : "Drag the handles to size and turn it. Hold Shift to keep its shape.")
                 AdjustSlider(name: "Softness", value: binding(\.area.feather, 50), range: 0...100, neutral: 50)
             case .brightness:
                 AdjustSlider(name: "From", value: Binding(get: { m.low }, set: { v in model.change { $0.low = min(v, $0.high - 1) } }), range: 0...100, neutral: 60, track: [.black, .white])
@@ -183,13 +196,13 @@ struct MaskPanel: View {
                         RoundedRectangle(cornerRadius: 6).fill(Color(.displayP3, red: c[0], green: c[1], blue: c[2])).frame(width: 28, height: 28)
                             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line) }
                     }
-                    Button(m.color == nil ? "Click a color in the photo" : "Pick another color") { model.pickingColor.toggle() }
+                    Button(m.color == nil ? "\(Platform.click) a color in the photo" : "Pick another color") { model.pickingColor.toggle() }
                         .buttonStyle(QuietButton(selected: model.pickingColor, outlined: true))
                 }
                 AdjustSlider(name: "Range", value: binding(\.tolerance, 35), range: 0...100, neutral: 35)
             }
             if m.kind != .brush {
-                Button { model.painting.toggle() } label: { HStack(spacing: 6) { Image(systemName: "paintbrush.pointed").font(.system(size: 11)); Text("Touch up with the brush") } }
+                Button { model.painting.toggle() } label: { HStack(spacing: 6) { Image(systemName: "paintbrush.pointed").font(Theme.font(11)); Text("Touch up with the brush") } }
                     .buttonStyle(QuietButton(selected: model.painting, outlined: true)).help("Paint to add to this mask, or erase from it")
             }
             if model.painting || m.kind == .brush {
@@ -197,7 +210,7 @@ struct MaskPanel: View {
                 AdjustSlider(name: "Brush size", value: Binding(get: { (model.brush.radius / 0.25).squareRoot() * 100 }, set: { model.brush.radius = max(pow($0 / 100, 2) * 0.25, 0.001) }),
                              range: 2...100, neutral: 40)
                 AdjustSlider(name: "Brush softness", value: $model.brush.softness, range: 0...100, neutral: 60)
-                note("[ and ] change the size. Hold Space to move around.")
+                note(Platform.isTouch ? "Paint with one finger. Use two to zoom and move around." : "[ and ] change the size. Hold Space to move around.")
             }
             Toggle("Invert", isOn: binding(\.inverted, false)).help("Swap what is inside and outside the mask").uiCheck("invert")
             Toggle("Show in red", isOn: $model.showMask).help("Show the masked area while adjusting (O)")
@@ -236,14 +249,14 @@ struct ItemRow: View {
     var body: some View {
         HStack(spacing: 2) {
             Button(action: select) {
-                HStack(spacing: 8) { Image(systemName: icon).font(.system(size: 12)).frame(width: 18); Text(name).font(Theme.font(12.5, selected ? .medium : .regular)); Spacer() }
+                HStack(spacing: 8) { Image(systemName: icon).font(Theme.font(12)).frame(width: 18); Text(name).font(Theme.font(12.5, selected ? .medium : .regular)); Spacer() }
                     .foregroundStyle(selected ? Theme.accent : Theme.ink).opacity(isOn ? 1 : 0.45).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             IconButton(isOn ? "eye" : "eye.slash", isOn ? "Turn off" : "Turn on", action: toggle)
             IconButton("trash", "Delete (⌫)", action: delete)
         }
-        .padding(.leading, 8).frame(height: 32)
+        .padding(.leading, 8).frame(height: Platform.isTouch ? 42 : 32)
         .background(selected ? Theme.wash : .clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
@@ -283,7 +296,7 @@ struct BlurPanel: View {
         Panel("Add a blur", changed: false, onReset: {}) {
             tiles(4) {
                 ForEach(Blur.Kind.allCases) { k in
-                    Tile(name: k.name) { model.add(k) } icon: { Image(systemName: k.icon).font(.system(size: 15)) }.help(k.hint).uiCheck("add " + k.name)
+                    Tile(name: k.name) { model.add(k) } icon: { Image(systemName: k.icon).font(Theme.font(15)) }.help(k.hint).uiCheck("add " + k.name)
                 }
             }
         }

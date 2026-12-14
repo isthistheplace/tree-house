@@ -18,7 +18,7 @@ final class Viewport: ObservableObject {
     @Published private(set) var size = CGSize.zero
     private(set) var pixelScale: CGFloat = 2
     /// Space kept free around the photo when it fits the window.
-    var margin: CGFloat = 56
+    var margin: CGFloat = Platform.isTouch ? 20 : 56
     /// The crop tool always shows the whole photo.
     var locked = false { didSet { if locked { stop(); zoom = .fit } } }
     /// Called after the view moved; `true` while the zoom is still changing.
@@ -83,7 +83,7 @@ final class Viewport: ObservableObject {
         stop(); held = nil
         let start = scale, end = min(max(target ?? fitScale, fitScale), Self.maximum)
         guard abs(log(end / start)) > 0.001 else { finish(target, spot); return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { finish(target, spot); return }
+        if Platform.reduceMotion() { finish(target, spot); return }
         let began = CACurrentMediaTime(), length = 0.24
         animation = Task { [weak self] in
             while let self, !Task.isCancelled {
@@ -119,6 +119,17 @@ final class Viewport: ObservableObject {
         center = kept(CGPoint(x: (size.width / 2 - a.x) / w + f.x, y: (size.height / 2 - a.y) / h + f.y))
         if level == .fit { held = nil }
         changed(live)
+    }
+
+    /// Two fingers: keeps one spot of the photo (0...1) under them while they spread and move.
+    func hold(_ f: CGPoint, at a: CGPoint, scale z: CGFloat) {
+        guard !locked, photoSize.width > 0, size.width > 0 else { return }
+        stop(); held = nil
+        let next = min(z, Self.maximum)
+        zoom = next <= fitScale * 1.001 ? .fit : .scale(next)
+        let k = scale / pixelScale
+        center = kept(CGPoint(x: (size.width / 2 - a.x) / (photoSize.width * k) + f.x, y: (size.height / 2 - a.y) / (photoSize.height * k) + f.y))
+        changed(true)
     }
 
     // MARK: Pan

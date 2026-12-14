@@ -1,6 +1,17 @@
-import AppKit
 import CoreImage
+import CoreText
 import Foundation
+#if os(macOS)
+import AppKit
+public typealias PlatformFont = NSFont
+private typealias FontDescriptor = NSFontDescriptor
+private let boldTrait = NSFontDescriptor.SymbolicTraits.bold, italicTrait = NSFontDescriptor.SymbolicTraits.italic
+#else
+import UIKit
+public typealias PlatformFont = UIFont
+private typealias FontDescriptor = UIFontDescriptor
+private let boldTrait = UIFontDescriptor.SymbolicTraits.traitBold, italicTrait = UIFontDescriptor.SymbolicTraits.traitItalic
+#endif
 
 /// What is added to the finished photo on export: a frame, a watermark, the camera settings.
 public struct FrameOptions: Codable, Equatable {
@@ -30,22 +41,26 @@ public struct FrameOptions: Codable, Equatable {
 
     /// Typeface of everything written on the export.
     public struct Face: Codable, Equatable {
-        /// Nil is SF Pro, the Mac's own typeface.
+        /// Nil is SF Pro, the system's own typeface.
         public var family: String?
         public var bold = false
         public var italic = false
         public init() {}
 
-        public func font(_ size: CGFloat) -> NSFont {
-            let system = NSFont.systemFont(ofSize: size)
+        public func font(_ size: CGFloat) -> PlatformFont {
+            let system = PlatformFont.systemFont(ofSize: size)
             var d = system.fontDescriptor
             if family == Self.newYork { d = d.withDesign(.serif) ?? d }
-            else if let family { d = NSFontDescriptor(fontAttributes: [.family: family]) }
-            var traits: NSFontDescriptor.SymbolicTraits = []
-            if bold { traits.insert(.bold) }
-            if italic { traits.insert(.italic) }
+            else if let family { d = FontDescriptor(fontAttributes: [.family: family]) }
+            var traits: FontDescriptor.SymbolicTraits = []
+            if bold { traits.insert(boldTrait) }
+            if italic { traits.insert(italicTrait) }
             // Not every typeface has a bold or italic version; then the plain one is used.
+            #if os(macOS)
             return (traits.isEmpty ? nil : NSFont(descriptor: d.withSymbolicTraits(traits), size: size)) ?? NSFont(descriptor: d, size: size) ?? system
+            #else
+            return UIFont(descriptor: (traits.isEmpty ? nil : d.withSymbolicTraits(traits)) ?? d, size: size)
+            #endif
         }
         public static let newYork = "New York"
     }
@@ -175,7 +190,7 @@ public struct FrameOptions: Codable, Equatable {
     private func draw(_ text: String, _ points: CGFloat, ink: CGFloat, alpha: CGFloat, room: CGFloat, shadow: Bool = false) -> (image: CIImage, size: CGSize)? {
         func line(_ points: CGFloat) -> CTLine {
             CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-                .font: face.font(points), .foregroundColor: NSColor(srgbRed: ink, green: ink, blue: ink, alpha: 1)]))
+                .font: face.font(points), NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(srgbRed: ink, green: ink, blue: ink, alpha: 1)]))
         }
         var points = points
         let natural = CTLineGetTypographicBounds(line(points), nil, nil, nil)

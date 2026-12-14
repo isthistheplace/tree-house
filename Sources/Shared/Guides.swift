@@ -201,6 +201,6 @@ struct GuideOptions: View {
                 }
             }
         }
-        .padding(18).frame(width: 330).background(Theme.background).foregroundStyle(Theme.ink)
+        .padding(18).frame(width: Platform.isTouch ? nil : 330).background(Theme.background).foregroundStyle(Theme.ink)
     }
 }

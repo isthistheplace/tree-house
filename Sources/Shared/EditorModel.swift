@@ -1,4 +1,4 @@
-import AppKit
+import ImageIO
 import PhotoCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -30,7 +30,7 @@ final class EditorModel: ObservableObject {
     // Photos in progress
     @Published private(set) var entries: [LibraryEntry] = []
     @Published private(set) var currentID: UUID?
-    @Published private(set) var thumbnails: [UUID: NSImage] = [:]
+    @Published private(set) var thumbnails: [UUID: PlatformImage] = [:]
 
     // View
     let viewport = Viewport()
@@ -79,8 +79,7 @@ final class EditorModel: ObservableObject {
     private var history: [UUID: (undo: [EditSettings], redo: [EditSettings])] = [:]
     private var thumbnailDue = false
     /// The app's checks swap in a private one, so they never touch your clipboard.
-    var clipboard = NSPasteboard.general { didSet { refreshPaste() } }
-    private static let pasteType = NSPasteboard.PasteboardType("local.treehouse.edits")
+    var clipboard = Clipboard.general { didSet { refreshPaste() } }
 
     private var rendering = false, renderAgain = false
     private var loadID = UUID()
@@ -98,13 +97,17 @@ final class EditorModel: ObservableObject {
         reloadPresets()
         refreshPaste()
         entries = library.load()
-        for e in entries { thumbnails[e.id] = NSImage(contentsOf: library.thumbnail(e.id)) }
+        #if os(iOS)
+        entries = entries.map { $0.moved(to: photosFolder) }
+        #endif
+        for e in entries { thumbnails[e.id] = PlatformImage(contentsOfFile: library.thumbnail(e.id).path) }
     }
 
     // MARK: Opening
 
     static let photoTypes: [UTType] = [.rawImage, .jpeg, .heic, .heif, .png, .tiff, .webP, .bmp]
 
+    #if os(macOS)
     func openPanel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.photoTypes
@@ -112,6 +115,7 @@ final class EditorModel: ObservableObject {
         panel.message = "Choose one or more photos to edit"
         if panel.runModal() == .OK { add(panel.urls) }
     }
+    #endif
 
     /// Adds photos to the list and opens the first one.
     func add(_ urls: [URL]) {
@@ -192,16 +196,20 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Saves the photo and puts it away. It stays in the list.
+    func close() {
+        commit()
+        loadID = UUID(); isLoading = false
+        if let old = currentID { history[old] = (undoStack, redoStack) }
+        tool = .none
+        source = nil; currentID = nil; rendered = nil
+        restoring = true; settings = EditSettings(); restoring = false
+        committed = settings; undoStack = []; redoStack = []; updateUndoState()
+    }
+
     /// Takes a photo off the list. The photo and the edits saved beside it stay.
     func remove(_ entry: LibraryEntry) {
-        if entry.id == currentID {
-            commit()
-            loadID = UUID(); isLoading = false
-            tool = .none
-            source = nil; currentID = nil; rendered = nil
-            restoring = true; settings = EditSettings(); restoring = false
-            committed = settings; undoStack = []; redoStack = []; updateUndoState()
-        }
+        if entry.id == currentID { close() }
         entries.removeAll { $0.id == entry.id }
         history[entry.id] = nil; thumbnails[entry.id] = nil
         try? FileManager.default.removeItem(at: library.thumbnail(entry.id))
@@ -218,18 +226,24 @@ final class EditorModel: ObservableObject {
         guard thumbnailDue, !rendering, viewport.zoom == .fit, tool != .crop, shownMask == nil, !showOriginal, settings == committed,
               let id = currentID, let image = rendered?.image else { return }
         thumbnailDue = false
-        let k = min(160 / CGFloat(max(image.width, image.height)), 1)
+        let k = min((Platform.isTouch ? 420 : 160) / CGFloat(max(image.width, image.height)), 1)
         let w = max(Int(CGFloat(image.width) * k), 1), h = max(Int(CGFloat(image.height) * k), 1)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         guard let small = ctx.makeImage() else { return }
+        #if os(macOS)
         thumbnails[id] = NSImage(cgImage: small, size: NSSize(width: w, height: h))
+        #else
+        thumbnails[id] = UIImage(cgImage: small)
+        #endif
         let url = library.thumbnail(id)
         DispatchQueue.global(qos: .utility).async {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: url)
+            guard let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(file, small, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            CGImageDestinationFinalize(file)
         }
     }
 
@@ -538,20 +552,19 @@ final class EditorModel: ObservableObject {
 
     func copyEdits(groups: Set<SettingsGroup> = SettingsGroup.defaults) {
         guard source != nil, let data = try? SettingsBundle(settings: settings, groups: groups).encoded() else { return }
-        clipboard.clearContents()
-        clipboard.setData(data, forType: Self.pasteType)
+        clipboard.editsData = data
         refreshPaste()
-        show("Edits copied. Open another photo and press ⌘V.")
+        show(Platform.isTouch ? "Edits copied. Open another photo to paste them." : "Edits copied. Open another photo and press ⌘V.")
     }
 
     func pasteEdits() {
-        guard source != nil, let data = clipboard.data(forType: Self.pasteType),
+        guard source != nil, let data = clipboard.editsData,
               let bundle = try? SettingsBundle.decode(data) else { return }
         apply(bundle)
         show("Edits pasted")
     }
 
-    func refreshPaste() { canPaste = clipboard.availableType(from: [Self.pasteType]) != nil }
+    func refreshPaste() { canPaste = clipboard.holdsEdits }
 
     private func apply(_ bundle: SettingsBundle) {
         commit()
@@ -589,6 +602,7 @@ final class EditorModel: ObservableObject {
 
     // MARK: Export
 
+    #if os(macOS)
     /// Asks where to save, then exports.
     func exportWithPanel(_ options: ExportOptions) {
         guard let source else { return }
@@ -598,8 +612,10 @@ final class EditorModel: ObservableObject {
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { export(options, to: url) }
     }
+    #endif
 
-    func export(_ options: ExportOptions, to url: URL) {
+    /// `then` takes over once the file is written; without it a short message says where it went.
+    func export(_ options: ExportOptions, to url: URL, then: (@MainActor () -> Void)? = nil) {
         guard let source, !isExporting else { return }
         commit()
         isExporting = true
@@ -610,7 +626,7 @@ final class EditorModel: ObservableObject {
             Task { @MainActor in
                 self.isExporting = false
                 switch result {
-                case .success: self.show("Saved \(url.lastPathComponent)", file: url)
+                case .success: if let then { then() } else { self.show("Saved \(url.lastPathComponent)", file: url) }
                 case .failure(let e): self.errorMessage = e.localizedDescription
                 }
             }
@@ -644,8 +660,15 @@ final class EditorModel: ObservableObject {
     }
 
     private var displaySpace: CGColorSpace? {
+        #if os(macOS)
         (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.screen?.colorSpace?.cgColorSpace
+        #else
+        nil // iPhone screens are Display P3, which is what the renderer uses by itself
+        #endif
     }
+
+    /// Lets go of decoded photos when the system runs low on memory.
+    func freeMemory() { renderQueue.async { [renderer] in renderer.freeMemory() } }
 
     var includeCrop: Bool { tool != .crop }
 
