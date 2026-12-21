@@ -1,0 +1,111 @@
+/* White with green accents, near-black in dark mode. Values match Theme.swift in the Mac app. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #1d201e); --canvas: light-dark(#f3f5f3, #121312);
+  --ink: light-dark(#1f2a22, #e7ede8); --muted: light-dark(#5e6c62, #9eaaa2);
+  --accent: light-dark(#3f6b4b, #8bc399); --fill: light-dark(#3f6b4b, #497856);
+  --wash: light-dark(#edf4ee, #2c352f); --line: light-dark(#e2e8e2, #333935);
+  --track: light-dark(#dae2db, #434a45); --knob: light-dark(#ffffff, #d9e2db);
+  --safe: env(safe-area-inset-bottom, 0px);
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent }
+[hidden] { display: none !important }
+html, body { height: 100%; overscroll-behavior: none }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
+  font: 15px/1.4 -apple-system, "SF Pro Text", system-ui, "Helvetica Neue", Arial, sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%;
+}
+button, input, select { font: inherit; color: inherit }
+button { border: 1px solid var(--line); background: none; border-radius: 10px; min-height: 44px; padding: 0 16px; cursor: pointer; touch-action: manipulation }
+button:active { background: var(--wash) } button:disabled { opacity: .3 }
+button.main { background: var(--fill); border-color: transparent; color: #fff; font-weight: 600 }
+button.main:active { opacity: .8 }
+button.icon { border: 0; width: 44px; padding: 0; display: grid; place-items: center }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+svg { display: block }
+button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.grow { flex: 1 }
+
+#app { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr) }
+header { display: flex; align-items: center; gap: 2px; padding: calc(env(safe-area-inset-top, 0px) + 4px) 12px 4px 8px; border-bottom: 1px solid var(--line) }
+header .main { min-height: 36px; padding: 0 14px; margin-left: 6px }
+.logo { display: flex; align-items: center; gap: 8px; border: 0; padding: 0 8px; font-weight: 600 }
+.logo svg { width: 30px; height: 30px; color: var(--accent); flex: none; stroke: none }
+.logo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+#stage { position: relative; background: var(--canvas); overflow: hidden; touch-action: none }
+#view { position: absolute; left: 0; top: 0; transform-origin: 0 0 }
+#view canvas { position: absolute; display: block } #canvas { inset: 0; width: 100%; height: 100% }
+#histogram { position: absolute; left: 10px; top: 10px; width: 96px; height: 40px; border-radius: 7px; background: rgb(0 0 0 / .42) }
+.float { position: absolute; right: 8px; bottom: 8px; color: #fff; background: rgb(0 0 0 / .42) !important; border-radius: 50%; touch-action: none }
+#note { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; margin: 0; padding: 7px 14px; border-radius: 18px; background: rgb(20 26 22 / .82); color: #fff; font-size: 14px; width: max-content; max-width: calc(100% - 120px); text-align: center; pointer-events: none }
+#welcome { position: absolute; inset: 0; overflow: auto; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 24px; text-align: center }
+#welcome svg { width: 108px; height: 108px; color: var(--accent); flex: none }
+#welcome h1 { font-size: 30px; line-height: 1.1; margin: 4px 0 0; letter-spacing: -.02em }
+#welcome p { margin: 0 0 12px; color: var(--muted); max-width: 26em; font-size: 16px }
+#welcome button { width: min(280px, 100%); flex: none; min-height: 48px }
+small, .small { font-size: 13px; color: var(--muted) } #welcome small { margin-top: 12px }
+#busy { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: color-mix(in srgb, var(--canvas) 82%, transparent) }
+#busy i, .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--accent); animation: turn .8s linear infinite }
+@keyframes turn { to { rotate: 1turn } }
+
+#panel { height: clamp(176px, 31dvh, 290px); overflow-y: auto; overscroll-behavior: contain; padding: 6px 18px 12px; border-top: 1px solid var(--line) }
+#tabs { display: flex; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); padding: 4px 6px calc(4px + var(--safe)) }
+#tabs::-webkit-scrollbar { display: none }
+#tabs button { flex: 1 0 59px; min-height: 50px; padding: 4px 0; border: 0; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: 12px; color: var(--muted); position: relative }
+#tabs button[aria-pressed=true] { color: var(--accent); background: var(--wash); font-weight: 600 }
+#tabs button.changed::after { content: ""; position: absolute; top: 6px; right: 14px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+
+.slider { padding: 7px 0 9px; touch-action: pan-y; cursor: ew-resize; border-radius: 6px }
+.slider > div { display: flex; justify-content: space-between; color: var(--muted) }
+.slider output { font-variant-numeric: tabular-nums }
+.slider.changed > div { color: var(--ink) } .slider.changed output { color: var(--accent); font-weight: 600 }
+.slider i { display: block; position: relative; height: 4px; margin: 13px 11px 9px; border-radius: 2px; background: var(--track) }
+.slider i::before { content: ""; position: absolute; inset: 0 auto; left: var(--from); width: var(--span); background: var(--accent); border-radius: 2px }
+.slider.tinted i { background: var(--tint) } .slider.tinted i::before { display: none }
+.slider b { position: absolute; top: 50%; left: var(--at); width: 22px; height: 22px; translate: -50% -50%; border-radius: 50%; background: var(--knob); border: 2px solid var(--fill); box-shadow: 0 1px 3px rgb(0 0 0 / .2) }
+.slider.held b { scale: 1.2 }
+
+.row { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap }
+.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -18px; padding-inline: 18px } .scroll > * { flex: none }
+.choices { display: flex; gap: 2px; width: 100% }
+.choices button { flex: 1; border: 0; padding: 0 6px; min-height: 40px; color: var(--muted) } .choices button[aria-pressed=true], .chip[aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 600 }
+.chip { min-height: 40px; padding: 0 13px }
+.reset { border: 0; color: var(--accent); padding: 0 8px; min-height: 40px; font-size: 14px }
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px } .check input { width: 22px; height: 22px; accent-color: var(--fill); flex: none } .check small { display: block }
+.swatches { display: flex; justify-content: space-between; padding: 8px 0 }
+.swatches button { width: 34px; height: 44px; min-height: 0; padding: 0; border: 0; display: grid; place-items: center } .swatches button::before { content: ""; width: 24px; height: 24px; border-radius: 50%; background: var(--c) }
+.swatches button[aria-pressed=true]::before { outline: 2px solid var(--ink); outline-offset: 3px }
+.wheels { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 20px; align-items: center }
+.wheel { width: 148px; height: 148px; border-radius: 50%; position: relative; touch-action: none; border: 1px solid var(--line);
+  background: radial-gradient(closest-side, var(--bg), transparent), conic-gradient(from 90deg, #e03838, #e0e038, #38e038, #38e0e0, #3838e0, #e038e0, #e03838) }
+.wheel b { position: absolute; width: 22px; height: 22px; border-radius: 50%; translate: -50% -50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); background: var(--c) }
+#curve { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; background: var(--canvas); border-radius: 10px; overflow: visible }
+.curves { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 12px; height: 100%; min-height: 158px } .curves .choices { flex-direction: column } .curves .choices button { min-height: 32px }
+
+#crop { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 4000px rgb(0 0 0 / .5); touch-action: none;
+  background: linear-gradient(90deg, transparent calc(33.3% - .5px), #fff8 0 calc(33.3% + .5px), transparent 0 calc(66.6% - .5px), #fff8 0 calc(66.6% + .5px), transparent 0), linear-gradient(transparent calc(33.3% - .5px), #fff8 0 calc(33.3% + .5px), transparent 0 calc(66.6% - .5px), #fff8 0 calc(66.6% + .5px), transparent 0) }
+#crop i { position: absolute; width: 44px; height: 44px; translate: -50% -50%; display: grid; place-items: center } #crop i::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 3px #000a }
+
+dialog { border: 0; padding: 0; margin: auto 0 0; width: 100%; max-width: none; max-height: 92dvh; background: var(--bg); color: var(--ink); border-radius: 18px 18px 0 0; overflow: auto; overscroll-behavior: contain }
+dialog::backdrop { background: rgb(0 0 0 / .4) }
+.sheet { padding: 6px 18px calc(18px + var(--safe)) }
+.sheet > .top { display: flex; align-items: center; position: sticky; top: 0; background: var(--bg); z-index: 1; margin: 0 -18px; padding: 8px 10px 6px 18px } .top h2 { font-size: 20px; margin: 0; flex: 1 } .top button { border: 0; color: var(--accent); font-weight: 600 }
+.sheet h3 { font-size: 15px; font-weight: 400; color: var(--muted); margin: 12px 0 2px }
+.sheet input[type=text], select { width: 100%; min-height: 46px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 0 12px; -webkit-user-select: text; user-select: text }
+.item { display: flex; align-items: center; gap: 12px; padding: 4px 0 } .item > button:first-child { flex: 1; display: flex; gap: 12px; align-items: center; text-align: left; border: 0; padding: 8px; min-height: 64px }
+.item.on > button:first-child { background: var(--wash) } .item img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; flex: none; background: var(--canvas) } .item span { overflow: hidden; text-overflow: ellipsis }
+.item small { display: block }
+.preview { background: var(--canvas); border-radius: 12px; display: grid; place-items: center; padding: 14px; min-height: 120px } .preview canvas, .preview img { max-width: 100%; max-height: 38dvh; width: auto; height: auto; box-shadow: 0 2px 10px rgb(0 0 0 / .18) } .preview img { -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto }
+.wide { width: 100%; min-height: 50px; margin-top: 14px } progress { width: 100%; height: 6px; accent-color: var(--accent) }
+
+@media (min-width: 700px) and (min-height: 480px), (orientation: landscape) and (min-width: 560px) {
+  #app { grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) 320px } header { grid-column: 1 / -1 }
+  #stage { grid-area: 2 / 2 } #welcome { position: fixed } #panel { grid-area: 2 / 3; height: auto; border-top: 0; border-left: 1px solid var(--line); padding-right: max(18px, env(safe-area-inset-right)) }
+  #tabs { grid-area: 2 / 1; flex-direction: column; overflow: hidden auto; width: 78px; border-top: 0; border-right: 1px solid var(--line); padding-left: max(6px, env(safe-area-inset-left)); box-sizing: content-box } #tabs button { flex: 0 0 52px }
+  .curves { height: 240px } dialog { margin: auto; width: 480px; border-radius: 18px }
+}
+@media (prefers-reduced-motion: reduce) { #busy i, .spin { animation-duration: 3s } }

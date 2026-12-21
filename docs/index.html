@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tree House</title>
+<meta name="claude:search" content="Tree House, a photo editor for the phone, like Lightroom mobile. Open a JPEG, HEIC or Lumix RAW photo, adjust light, color, curves, color wheels and grain, crop it, save presets, and export with a border or polaroid frame. White with green accents, dark mode included.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d201e" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tree House">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden><symbol id="tree" viewBox="0 0 100 100"><path fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" d="M10 91C24 88 38 93 43 83C46 76 46 68 44 59C36 68 18 65 20 51C7 45 11 27 26 29C27 12 46 6 54 18C66 8 84 18 78 33C94 36 93 57 77 57C73 67 59 66 57 54C55 45 58 40 65 37C56 41 53 48 54 59C54 70 54 77 58 84C63 92 77 88 90 91"/></symbol></svg>
+
+<main id="app">
+  <header>
+    <button id="photosButton" class="logo" aria-label="Photos"><svg><use href="#tree"/></svg><span id="title">Tree House</span></button>
+    <span class="grow"></span>
+    <button id="undo" class="icon" aria-label="Undo" disabled></button>
+    <button id="redo" class="icon" aria-label="Redo" disabled></button>
+    <button id="exportButton" class="main" disabled>Export</button>
+  </header>
+
+  <section id="stage" aria-label="Photo">
+    <div id="view" hidden>
+      <canvas id="canvas"></canvas><canvas id="detail" hidden></canvas>
+      <div id="crop" hidden></div>
+    </div>
+    <canvas id="histogram" width="240" height="96" hidden role="img" aria-label="Histogram"></canvas>
+    <button id="before" class="icon float" aria-label="Hold to see the photo before your edits" hidden></button>
+    <p id="note" role="status" hidden></p>
+    <div id="welcome">
+      <svg><use href="#tree"/></svg>
+      <h1>Tree House</h1>
+      <p>Edit a photo from this phone. Your original is never changed.</p>
+      <button id="openFirst" class="main">Open a photo</button>
+      <button id="openSample">Try the sample photo</button>
+      <small>Opens JPEG, HEIC, PNG and RAW, including Lumix .RW2.<br>Photos stay on your phone.</small>
+    </div>
+    <div id="busy" hidden><i></i><span></span></div>
+  </section>
+
+  <section id="panel" hidden></section>
+  <nav id="tabs" hidden></nav>
+</main>
+
+<dialog id="photos" aria-label="Photos"></dialog>
+<dialog id="exporter" aria-label="Export photo"></dialog>
+<dialog id="namer" aria-label="Save a preset"></dialog>
+<input id="file" type="file" multiple hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
