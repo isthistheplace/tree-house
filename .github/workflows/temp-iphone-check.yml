@@ -3,18 +3,10 @@ on: { push: { branches: [claude/confident-fermi-f15np5] } }
 concurrency: { group: temp-iphone, cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - run: ./build.sh
-      - run: ./check.sh
-        continue-on-error: true
-  simulator:
+  all:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { include: [{ test: testEditing, os: macos-26 }, { test: testPicker, os: macos-26 }] } }
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     steps:
       - uses: actions/checkout@v4
       - name: Drive it in the Simulator
@@ -25,10 +17,16 @@ jobs:
           gem list xcodeproj; ruby ci/target.rb
           id=$(xcrun simctl list devices available | grep -E "iPhone 1[67] \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot $id; xcrun simctl bootstatus $id; xcrun simctl addmedia $id /tmp/thdata/Photos/test.jpg
-          xcodebuild -project "Tree House.xcodeproj" -scheme CI -destination id=$id -derivedDataPath dd -resultBundlePath r.xcresult -only-testing:UITests/UITests/${{ matrix.test }} test 2>&1 | tee test.log | grep -E "error:|EXPOSURE|CONTRAST|Test Case|Fatal|TEST" || { tail -60 test.log; exit 1; }
+          xcodebuild -project "Tree House.xcodeproj" -scheme CI -destination id=$id -derivedDataPath dd -resultBundlePath r.xcresult -only-testing:UITests test 2>&1 | tee test.log | grep -E "error:|EXPOSURE|CONTRAST|Test Case|Fatal|TEST" || { tail -60 test.log; exit 1; }
       - if: always()
         run: |
           xcrun xcresulttool export attachments --path r.xcresult --output-path shots || true
           cp ~/Library/Logs/DiagnosticReports/*Tree* shots/ 2>/dev/null || true
       - if: always()
         run: python3 ci/print.py
+      - name: Mac build
+        if: always()
+        run: ./build.sh
+      - name: Mac check
+        if: always()
+        run: ./check.sh

@@ -57,8 +57,12 @@ final class UITests: XCTestCase {
     }
     func testPicker() {
         app.launch(); sleep(2); shot("30 empty"); app.buttons["Choose from Photos"].tap(); sleep(6); shot("31 picker")
-        let i = app.images.matching(NSPredicate(format: "label CONTAINS 'Photo'")).firstMatch
-        if i.waitForExistence(timeout: 15) { i.tap() } else { print(app.debugDescription); app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap() }
+        // The picker lists its photos before they can be tapped, so wait for the loading screen to go, then tap by position.
+        let i = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
+        XCTAssertTrue(i.waitForExistence(timeout: 30))
+        for _ in 0..<30 { if i.isHittable { break }; sleep(2) }
+        shot("31a loaded"); print("Test Case picker hittable", i.isHittable)
+        let f = i.frame; app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
         sleep(2); shot("31b chosen")
         for l in ["Add", "Done"] where app.buttons[l].exists { app.buttons[l].firstMatch.tap(); break }
         XCTAssertTrue(app.sliders["Exposure"].waitForExistence(timeout: 30)); sleep(3); shot("32 imported")
