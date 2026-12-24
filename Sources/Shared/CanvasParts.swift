@@ -17,7 +17,7 @@ struct PhotoLayer: View {
                 if let o = v.overview {
                     Image(decorative: o, scale: 1).resizable().interpolation(.high)
                         .frame(width: max(r.width, 1), height: max(r.height, 1)).offset(x: snap(r.minX), y: snap(r.minY))
-                        .opacity(viewport.zoom == .fit ? 0 : 1)
+                        .opacity(viewport.zoom == .fit && min(v.region.width, v.region.height) > 0.999 ? 0 : 1)
                 }
                 let w = v.region.width * r.width, h = v.region.height * r.height
                 // Match pixels one to one whenever possible: resampling would undo the dithering.
