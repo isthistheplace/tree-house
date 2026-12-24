@@ -1,14 +1,26 @@
 # Tree House
 
-A photo editor for the Mac. It never changes the original files.
+A photo editor for the Mac and iPhone. It never changes the original files.
 
-## Run it
+## Run it on a Mac
 
 The app is built from source. This builds `Tree House.app` in this folder and opens it:
 
     ./build.sh --run
 
 This needs only Apple's Command Line Tools. There is nothing else to install.
+
+## Run it on an iPhone
+
+This needs a Mac with Xcode 16 or newer, and an iPhone with iOS 17 or newer.
+
+1. Open `Tree House.xcodeproj`. In Xcode › Settings › Accounts, add your Apple ID; a free one works.
+2. Select the Tree House project, then the Tree House target › Signing & Capabilities, and choose your Team. If Xcode says the bundle identifier is taken, change it to one of your own.
+3. Connect the iPhone, choose it at the top of the window and press ⌘R. The first time, the iPhone asks you to turn on Developer Mode (Settings › Privacy & Security), and to trust your Apple ID (Settings › General › VPN & Device Management).
+
+With a free Apple ID the app stops opening after 7 days; press ⌘R again to renew it. Photos and edits stay.
+
+On iPhone, drag anywhere on a slider's row to move it, tap its number to type, and double-tap to reset it. Use two fingers to zoom and move the photo. Tree House works on its own copies of photos, which the Files app shows under On My iPhone › Tree House.
 
 ## What it does
 
@@ -75,7 +87,9 @@ Edits run in 16-bit floating point. Rounding to 8 bits happens once, at the very
 
 - `Sources/PhotoCore`: the image engine, with no interface code. Core Image runs it on the GPU.
   - `PhotoSource` decodes files. `Pipeline` applies edits in a fixed order. `GeometryMap` says where each spot of the finished picture comes from, for both drawing and handles. `Kernels` holds the GPU code.
-- `Sources/TreeHouse`: the window and controls (SwiftUI)
+- `Sources/Shared`: the state of the photo being edited, and the controls and overlays both apps use (SwiftUI)
+- `Sources/TreeHouse`: the Mac app's window
+- `Sources/TreeHousePhone`: the iPhone app's screens and touch handling. `Tree House.xcodeproj` builds it, and picks up new files in these folders by itself.
 - `Sources/CoreCheck`: engine tests. Run `./check.sh`, or `./check.sh photo.RW2` to test a real file too.
 - `TREEHOUSE_DATA=/tmp/data "Tree House.app/Contents/MacOS/TreeHouse" --ui-check a.jpg b.jpg folder` clicks through the real window and saves pictures of it. Use copies of photos, because it edits them.
 

@@ -51,6 +51,8 @@ struct CropOverlay: View {
     let frame: CGRect
     let showsThirds: Bool
     @State private var start: CropRect?
+    /// How wide the parts are that can be grabbed.
+    private let grip: CGFloat = Platform.isTouch ? 44 : 24
 
     var body: some View {
         let c = model.settings.crop
@@ -80,7 +82,7 @@ struct CropOverlay: View {
             let hx = i % 3 - 1, hy = i / 3 - 1
             if hx != 0 || hy != 0 {
                 let x = box.midX + CGFloat(hx) * box.width / 2, y = box.midY + CGFloat(hy) * box.height / 2
-                let w = hx == 0 ? max(box.width - 24, 12) : 24, h = hy == 0 ? max(box.height - 24, 12) : 24
+                let w = hx == 0 ? max(box.width - grip, 12) : grip, h = hy == 0 ? max(box.height - grip, 12) : grip
                 if hx != 0 && hy != 0 { HandleDot().position(x: x, y: y) }
                 area(CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h), hx, hy)
             }
@@ -114,6 +116,7 @@ struct CornerOverlay: View {
     @EnvironmentObject var model: EditorModel
     let frame: CGRect
     @State private var start: CornerCrop?
+    private let grip: CGFloat = Platform.isTouch ? 44 : 34
 
     var body: some View {
         if let c = model.settings.corners {
@@ -133,7 +136,7 @@ struct CornerOverlay: View {
                 outline.stroke(Theme.accent, lineWidth: 1.5)
                 ForEach(0..<4) { i in
                     HandleDot().position(p[i])
-                    Color.clear.contentShape(Rectangle()).frame(width: 34, height: 34).offset(x: p[i].x - 17, y: p[i].y - 17)
+                    Color.clear.contentShape(Rectangle()).frame(width: grip, height: grip).offset(x: p[i].x - grip / 2, y: p[i].y - grip / 2)
                         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .onChanged { g in
                                 if start == nil { start = c }

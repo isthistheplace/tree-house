@@ -1,0 +1,317 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7EE000000000000000000001 /* libPhotoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 7EE000000000000000000012 /* libPhotoCore.a */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		7EE000000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7EE000000000000000000060 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7EE000000000000000000040;
+			remoteInfo = PhotoCore;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		7EE000000000000000000011 /* Tree House.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Tree House.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		7EE000000000000000000012 /* libPhotoCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libPhotoCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		7EE000000000000000000013 /* iPhone-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "iPhone-Info.plist"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		7EE000000000000000000021 /* PhotoCore */ = {isa = PBXFileSystemSynchronizedRootGroup; path = PhotoCore; sourceTree = "<group>"; };
+		7EE000000000000000000022 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		7EE000000000000000000023 /* TreeHousePhone */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TreeHousePhone; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7EE000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7EE000000000000000000001 /* libPhotoCore.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7EE000000000000000000032 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7EE000000000000000000025 = {
+			isa = PBXGroup;
+			children = (
+				7EE000000000000000000026 /* Sources */,
+				7EE000000000000000000013 /* iPhone-Info.plist */,
+				7EE000000000000000000027 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7EE000000000000000000026 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				7EE000000000000000000023 /* TreeHousePhone */,
+				7EE000000000000000000022 /* Shared */,
+				7EE000000000000000000021 /* PhotoCore */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		7EE000000000000000000027 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7EE000000000000000000011 /* Tree House.app */,
+				7EE000000000000000000012 /* libPhotoCore.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7EE000000000000000000040 /* PhotoCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7EE000000000000000000072 /* Build configuration list for PBXNativeTarget "PhotoCore" */;
+			buildPhases = (
+				7EE000000000000000000034 /* Sources */,
+				7EE000000000000000000032 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7EE000000000000000000021 /* PhotoCore */,
+			);
+			name = PhotoCore;
+			productName = PhotoCore;
+			productReference = 7EE000000000000000000012 /* libPhotoCore.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		7EE000000000000000000041 /* Tree House */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7EE000000000000000000071 /* Build configuration list for PBXNativeTarget "Tree House" */;
+			buildPhases = (
+				7EE000000000000000000033 /* Sources */,
+				7EE000000000000000000031 /* Frameworks */,
+				7EE000000000000000000035 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7EE000000000000000000050 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				7EE000000000000000000022 /* Shared */,
+				7EE000000000000000000023 /* TreeHousePhone */,
+			);
+			name = "Tree House";
+			productName = "Tree House";
+			productReference = 7EE000000000000000000011 /* Tree House.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7EE000000000000000000060 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 7EE000000000000000000070 /* Build configuration list for PBXProject "Tree House" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 7EE000000000000000000025;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7EE000000000000000000027 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7EE000000000000000000041 /* Tree House */,
+				7EE000000000000000000040 /* PhotoCore */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7EE000000000000000000035 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7EE000000000000000000033 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7EE000000000000000000034 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7EE000000000000000000050 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7EE000000000000000000040 /* PhotoCore */;
+			targetProxy = 7EE000000000000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7EE000000000000000000080 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7EE000000000000000000081 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7EE000000000000000000082 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iPhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.isthistheplace.treehouse;
+				PRODUCT_MODULE_NAME = TreeHouse;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		7EE000000000000000000083 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iPhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.isthistheplace.treehouse;
+				PRODUCT_MODULE_NAME = TreeHouse;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		7EE000000000000000000084 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Debug;
+		};
+		7EE000000000000000000085 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7EE000000000000000000070 /* Build configuration list for PBXProject "Tree House" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7EE000000000000000000080 /* Debug */,
+				7EE000000000000000000081 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7EE000000000000000000071 /* Build configuration list for PBXNativeTarget "Tree House" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7EE000000000000000000082 /* Debug */,
+				7EE000000000000000000083 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7EE000000000000000000072 /* Build configuration list for PBXNativeTarget "PhotoCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7EE000000000000000000084 /* Debug */,
+				7EE000000000000000000085 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 7EE000000000000000000060 /* Project object */;
+}
