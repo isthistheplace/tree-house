@@ -25,7 +25,7 @@ final class UITests: XCTestCase {
         photo.doubleTap(); sleep(1); shot("06 zoomed"); photo.pinch(withScale: 0.3, velocity: -1); sleep(1); shot("07 pinched")
         app.buttons["Crop"].firstMatch.tap(); sleep(2); shot("08 crop")
         app.buttons["Masks"].firstMatch.tap(); sleep(1); shot("09 masks")
-        app.buttons["Radial"].firstMatch.tap(); sleep(2); shot("10 radial")
+        app.buttons["Radial gradient"].firstMatch.tap(); sleep(2); shot("10 radial")
         app.buttons["Add a mask"].firstMatch.tap(); app.buttons["Brush"].firstMatch.tap(); sleep(1)
         let p = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.4)); p.press(forDuration: 0.05, thenDragTo: p.withOffset(CGVector(dx: 90, dy: 40))); sleep(2); shot("11 brush")
         app.buttons["Blur"].firstMatch.tap(); sleep(1); app.buttons["Tilt-shift"].firstMatch.tap(); sleep(2); shot("12 blur")
