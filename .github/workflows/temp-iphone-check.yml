@@ -22,6 +22,7 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path r.xcresult --output-path shots || true
           cp ~/Library/Logs/DiagnosticReports/*Tree* shots/ 2>/dev/null || true
+          for f in shots/*.ips; do [ -f "$f" ] && echo "CRASH $f" && head -c 6000 "$f"; done || true
       - if: always()
         run: python3 ci/print.py
       - name: Mac build

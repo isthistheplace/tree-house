@@ -33,12 +33,14 @@ final class UITests: XCTestCase {
             panel(n); sleep(1); shot("05 " + n)
         }
         let photo = app.images["Photo"].firstMatch
-        photo.doubleTap(); sleep(1); shot("06 zoomed"); photo.pinch(withScale: 0.3, velocity: -1); sleep(1); shot("07 pinched")
+        photo.doubleTap(); sleep(1); shot("06 zoomed"); photo.pinch(withScale: 0.3, velocity: -1); sleep(1); shot("07a pinched"); sleep(6); shot("07b pinched later")
         app.buttons["Crop"].firstMatch.tap(); sleep(2); shot("08 crop")
         app.buttons["Masks"].firstMatch.tap(); sleep(1); shot("09 masks")
-        app.buttons["Radial gradient"].firstMatch.tap(); sleep(2); shot("10 radial")
+        app.buttons["Radial gradient"].firstMatch.tap(); sleep(2); shot("10a radial 2s"); sleep(10); shot("10b radial 12s")
+        let me = app.sliders["Exposure"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        me.press(forDuration: 0.05, thenDragTo: me.withOffset(CGVector(dx: -80, dy: 0))); sleep(8); shot("10c radial darker")
         panel("Add a mask"); app.buttons["Brush"].firstMatch.tap(); sleep(1)
-        let p = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.4)); p.press(forDuration: 0.05, thenDragTo: p.withOffset(CGVector(dx: 90, dy: 40))); sleep(2); shot("11 brush")
+        let p = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.4)); p.press(forDuration: 0.05, thenDragTo: p.withOffset(CGVector(dx: 90, dy: 40))); sleep(2); shot("11a brush 2s"); sleep(10); shot("11b brush 12s")
         app.buttons["Blur"].firstMatch.tap(); sleep(1); app.buttons["Tilt-shift"].firstMatch.tap(); sleep(2); shot("12 blur")
         app.buttons["More"].firstMatch.tap(); sleep(1); shot("13 menu"); app.buttons["Presets…"].firstMatch.tap(); sleep(1)
         app.buttons["Save these edits as a preset"].firstMatch.tap(); sleep(2); shot("14 save preset")
@@ -46,10 +48,10 @@ final class UITests: XCTestCase {
         app.buttons["Export"].firstMatch.tap(); sleep(3); shot("15 export")
         app.buttons["Save to Photos"].firstMatch.tap(); sleep(3)
         let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard"); shot("16 permission")
-        if sb.buttons["Allow"].waitForExistence(timeout: 10) { sb.buttons["Allow"].tap() }
+        if sb.buttons["Allow"].waitForExistence(timeout: 60) { sb.buttons["Allow"].tap() }
         XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 20)); shot("17 saved")
-        app.buttons["Export"].firstMatch.tap(); sleep(2); app.buttons["Share"].firstMatch.tap(); sleep(6); shot("18 share")
-        app.swipeDown(velocity: .fast); app.terminate(); launch(); sleep(2)
+        app.buttons["Export"].firstMatch.tap(); sleep(2); app.buttons["Share"].firstMatch.tap(); sleep(6); shot("18a share"); sleep(15); shot("18b share later"); print("Test Case state", app.state.rawValue)
+        app.terminate(); launch(); sleep(2)
         shot("19 relaunched"); XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Edited'")).firstMatch.exists)
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'test.jpg'")).firstMatch.tap(); sleep(4)
         XCTAssertNotEqual(before, value("Exposure")); shot("20 edits kept")
