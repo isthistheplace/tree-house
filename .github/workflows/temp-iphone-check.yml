@@ -4,28 +4,17 @@ concurrency: { group: temp-iphone, cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
       - run: ./check.sh
         continue-on-error: true
-  device:
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - run: xcodebuild -version; xcodebuild -list -project "Tree House.xcodeproj"; xcrun simctl list devices available | grep iPhone
-      - name: Release build for a real iPhone
-        run: |
-          set -o pipefail
-          xcodebuild -project "Tree House.xcodeproj" -scheme "Tree House" -configuration Release -destination generic/platform=iOS -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || { tail -40 build.log; exit 1; }
-          plutil -p "dd/Build/Products/Release-iphoneos/Tree House.app/Info.plist"
   simulator:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { include: [{ test: testEditing, os: macos-26 }, { test: testPicker, os: macos-15-intel }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ test: testEditing, os: macos-26 }, { test: testPicker, os: macos-26 }] } }
     steps:
       - uses: actions/checkout@v4
       - name: Drive it in the Simulator
@@ -42,5 +31,4 @@ jobs:
           xcrun xcresulttool export attachments --path r.xcresult --output-path shots || true
           cp ~/Library/Logs/DiagnosticReports/*Tree* shots/ 2>/dev/null || true
       - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "shots-${{ matrix.test }}", path: shots }
+        run: python3 ci/print.py
