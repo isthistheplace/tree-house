@@ -3,7 +3,7 @@ import Photos
 import SwiftUI
 
 enum PhoneSheet: Identifiable {
-    case presets, savePreset, copyChoice, guides, export, share(URL)
+    case presets, savePreset, copyChoice, guides, export
     var id: String {
         switch self {
         case .presets: return "presets"
@@ -11,7 +11,6 @@ enum PhoneSheet: Identifiable {
         case .copyChoice: return "copyChoice"
         case .guides: return "guides"
         case .export: return "export"
-        case .share: return "share"
         }
     }
 }
@@ -86,18 +85,22 @@ struct EditorScreen: View {
     }
 
     private var panelNames: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(names, id: \.title) { n in
-                    Button { chosen[tool] = n.title } label: {
-                        HStack(spacing: 5) { Text(n.title); if n.changed { Circle().fill(Theme.accent).frame(width: 5, height: 5) } }
+        ScrollViewReader { row in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(names, id: \.title) { n in
+                        Button { chosen[tool] = n.title } label: {
+                            HStack(spacing: 5) { Text(n.title); if n.changed { Circle().fill(Theme.accent).frame(width: 5, height: 5) } }
+                        }
+                        .buttonStyle(QuietButton(selected: n.title == shown))
+                        .accessibilityAddTraits(n.title == shown ? .isSelected : [])
+                        .accessibilityValue(n.changed ? "Changed" : "")
                     }
-                    .buttonStyle(QuietButton(selected: n.title == shown))
-                    .accessibilityAddTraits(n.title == shown ? .isSelected : [])
-                    .accessibilityValue(n.changed ? "Changed" : "")
                 }
+                .padding(.horizontal, 9)
             }
-            .padding(.horizontal, 9)
+            // Keeps the chosen name in sight, also after coming back from another tool.
+            .onChange(of: [shown ?? ""] + names.map(\.title)) { withAnimation(.easeOut(duration: 0.2)) { row.scrollTo(shown ?? "", anchor: .center) } }
         }
         .frame(height: 48)
     }
@@ -175,7 +178,6 @@ struct EditorScreen: View {
         case .copyChoice: ScrollView { GroupSheet(savesPreset: false) }
         case .guides: ScrollView { GuideOptions() }.presentationDetents([.medium, .large])
         case .export: PhoneExportSheet { pending = $0 }
-        case .share(let file): ShareSheet(file: file).ignoresSafeArea().presentationDetents([.medium, .large])
         }
     }
 
@@ -189,7 +191,7 @@ struct EditorScreen: View {
         let name = source.url.deletingPathExtension().lastPathComponent + "-edited." + request.options.format.fileExtension
         let file = folder.appendingPathComponent(name)
         model.export(request.options, to: file) {
-            guard request.savesToPhotos else { sheet = .share(file); return }
+            guard request.savesToPhotos else { ShareSheet.show(file); return }
             Task {
                 do { try await PhotoLibrary.save(file); model.show("Saved to Photos") }
                 catch { model.errorMessage = error.localizedDescription }

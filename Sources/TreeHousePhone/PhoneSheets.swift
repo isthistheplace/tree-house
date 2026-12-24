@@ -116,9 +116,12 @@ struct PresetsSheet: View {
     }
 }
 
-/// The system's own share sheet.
-struct ShareSheet: UIViewControllerRepresentable {
-    let file: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [file], applicationActivities: nil) }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+/// The system's own share sheet. It has to be presented by itself: inside another sheet it can stay blank.
+@MainActor enum ShareSheet {
+    static func show(_ file: URL) {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState != .background }
+        guard var top = scene?.keyWindow?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(UIActivityViewController(activityItems: [file], applicationActivities: nil), animated: true)
+    }
 }
